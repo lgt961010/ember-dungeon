@@ -6,7 +6,7 @@ config_version=5
 
 config/name="EmberDungeon"
 config/description="2D top-down horde ARPG prototype"
-run/main_scene="res://Main.tscn"
+run/main_scene="res://Home.tscn"
 config/features=PackedStringArray("4.3", "Mobile")
 config/icon="res://icon.svg"
 
