@@ -10,8 +10,8 @@ const POPUP_SCRIPT := preload("res://scripts/Popup.gd")
 const ARENA_HALF := Vector2(1200.0, 1200.0)
 const VIEW_SIZE := Vector2(720.0, 1280.0)
 
-@export var spawn_interval := 0.55
-@export var max_enemies := 70
+@export var spawn_interval := 0.40
+@export var max_enemies := 110
 @export var spawn_radius := 700.0
 
 var kills := 0
@@ -122,7 +122,7 @@ func _process(delta: float) -> void:
 	run_time += delta
 	spawn_timer -= delta
 	if spawn_timer <= 0.0:
-		spawn_timer = max(0.16, spawn_interval - run_time * 0.008)
+		spawn_timer = max(0.12, spawn_interval - run_time * 0.010)
 		_try_spawn()
 	_update_hud()
 
