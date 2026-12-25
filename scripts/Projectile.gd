@@ -1,6 +1,6 @@
 extends Node2D
 
-## Projectile: homing lightning bolt that chains to nearby enemies on hit.
+## Projectile: homing bolt that chains to nearby enemies and applies ailments.
 
 var damage := 26.0
 var speed := 1020.0
@@ -14,16 +14,27 @@ var dir := Vector2.RIGHT
 var target = null
 var game = null
 var ignored: Array = []
+var elements: Array = ["lightning"]
 
 func _ready() -> void:
 	z_index = 5
 	queue_redraw()
 
 func _draw() -> void:
+	var main_color := Color(0.55, 0.85, 1.0, 0.55)
+	var core_color := Color(0.72, 0.94, 1.0, 0.95)
+	if not elements.is_empty():
+		var el := str(elements[0])
+		if el == "fire":
+			main_color = Color(1.0, 0.55, 0.2, 0.55)
+			core_color = Color(1.0, 0.85, 0.45, 0.95)
+		elif el == "cold":
+			main_color = Color(0.5, 0.85, 1.0, 0.55)
+			core_color = Color(0.85, 0.98, 1.0, 0.95)
 	var tail := -dir.normalized() * 22.0
-	draw_line(tail, Vector2.ZERO, Color(0.35, 0.75, 1.0, 0.45), 8.0)
-	draw_circle(Vector2.ZERO, 9.0, Color(0.6, 0.9, 1.0, 0.9))
-	draw_circle(Vector2.ZERO, 4.0, Color(1.0, 1.0, 1.0, 0.95))
+	draw_line(tail, Vector2.ZERO, main_color, 8.0)
+	draw_circle(Vector2.ZERO, 9.0, main_color)
+	draw_circle(Vector2.ZERO, 4.0, core_color)
 
 func _process(delta: float) -> void:
 	if game != null and (game.is_over or game.is_paused):
@@ -75,7 +86,7 @@ func _hit(victim) -> void:
 
 	var crit := randf() < crit_chance
 	var dealt := damage * crit_mult if crit else damage
-	victim.take_damage(dealt, crit)
+	victim.take_damage(dealt, crit, elements)
 	ignored.append(victim)
 
 	if chain_left > 0:
@@ -86,6 +97,10 @@ func _hit(victim) -> void:
 			child.chain_left = chain_left - 1
 			child.crit_chance = crit_chance
 			child.crit_mult = crit_mult
+			child.speed = speed
+			child.hit_radius = hit_radius
+			child.chain_radius = chain_radius
+			child.elements = elements
 			child.dir = (next_target.global_position - hit_pos).normalized()
 			child.target = next_target
 			child.game = game
