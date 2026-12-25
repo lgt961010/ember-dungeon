@@ -1,3 +1,4 @@
+
 extends Node2D
 
 ## Main: one run inside a map. Temporary run level, permanent character from Save.
@@ -11,7 +12,8 @@ const GRID_SCRIPT := preload("res://scripts/Grid.gd")
 const UI := preload("res://scripts/Ui.gd")
 const ITEMS := preload("res://scripts/Items.gd")
 const GEMS := preload("res://scripts/Gems.gd")
-const PANEL_SCRIPT := preload("res://scripts/CraftPanel.gd")
+const BAG_SCRIPT := preload("res://scripts/BagPanel.gd")
+const CUR_SCRIPT := preload("res://scripts/CurrencyPanel.gd")
 const CARDS_SCRIPT := preload("res://scripts/CardPick.gd")
 const SAVE := preload("res://scripts/Save.gd")
 
@@ -20,9 +22,10 @@ const VIEW := Vector2(1280.0, 720.0)
 const BOSS_INTERVAL := 45.0
 const BOSS_START := 40.0
 
-const BTN_PANEL := Rect2(1112, 14, 156, 44)
-const BTN_MAP := Rect2(1112, 66, 156, 44)
-const BTN_HOME := Rect2(1112, 118, 156, 44)
+const BTN_BAG := Rect2(1112, 10, 156, 42)
+const BTN_CUR := Rect2(1112, 58, 156, 42)
+const BTN_MAP := Rect2(1112, 106, 156, 42)
+const BTN_HOME := Rect2(1112, 154, 156, 42)
 
 const MAP_MODS := [
 	{"name": "怪物生命", "kind": "hp", "min": 20.0, "max": 45.0},
@@ -77,13 +80,18 @@ var boss_back: ColorRect = null
 var boss_fill: ColorRect = null
 var tip_label: Label = null
 var over_label: Label = null
+var over_back: ColorRect = null
 var over_hint: Label = null
-var panel_btn: Label = null
+var bag_btn: Label = null
+var btn_parts: Array = []
+var cur_btn: Label = null
 var map_btn: Label = null
 var home_btn: Label = null
 
-var panel_layer: CanvasLayer = null
-var panel = null
+var bag_layer: CanvasLayer = null
+var bag = null
+var cur_layer: CanvasLayer = null
+var cur = null
 var cards_layer: CanvasLayer = null
 var cards = null
 
@@ -124,6 +132,9 @@ func _make_button(rect: Rect2, text: String, color: Color) -> Label:
 	edge.size = Vector2(rect.size.x, 2)
 	edge.color = color
 	hud_root.add_child(edge)
+
+	btn_parts.append(back)
+	btn_parts.append(edge)
 
 	var lb := UI.label(text, 19, UI.C_TEXT)
 	lb.position = Vector2(rect.position.x, rect.position.y + 11)
@@ -204,7 +215,9 @@ func _build_hud() -> void:
 	boss_fill.visible = false
 	hud_root.add_child(boss_fill)
 
-	panel_btn = _make_button(BTN_PANEL, "装备 / 通货", UI.C_BLUE)
+	btn_parts = []
+	bag_btn = _make_button(BTN_BAG, "背包", Color(0.55, 0.9, 1.0))
+	cur_btn = _make_button(BTN_CUR, "通货", UI.C_GOLD)
 	map_btn = _make_button(BTN_MAP, "开启地图 1", Color(0.85, 0.45, 0.95))
 	home_btn = _make_button(BTN_HOME, "结算退出", Color(0.55, 0.85, 1.0))
 
@@ -213,11 +226,18 @@ func _build_hud() -> void:
 	skill_label.size = Vector2(940, 24)
 	hud_root.add_child(skill_label)
 
-	tip_label = UI.label("左侧拖动移动　·　自动攻击　·　升级三选一　·　装备与通货在右上", 16, UI.C_DIM)
+	tip_label = UI.label("左侧拖动移动　·　自动攻击　·　升级三选一　·　背包与通货在右上", 16, UI.C_DIM)
 	tip_label.position = Vector2(0, 688)
 	tip_label.size = Vector2(VIEW.x, 24)
 	tip_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hud_root.add_child(tip_label)
+
+	over_back = ColorRect.new()
+	over_back.position = Vector2(0, 150)
+	over_back.size = Vector2(VIEW.x, 300)
+	over_back.color = Color(0.02, 0.03, 0.06, 0.86)
+	over_back.visible = false
+	hud_root.add_child(over_back)
 
 	over_label = UI.label("游戏结束", 64, UI.C_RED)
 	over_label.position = Vector2(0, 170)
@@ -235,6 +255,15 @@ func _build_hud() -> void:
 
 	_make_click_through(hud_root)
 
+func _show_buttons(v: bool) -> void:
+	for n in btn_parts:
+		if is_instance_valid(n):
+			n.visible = v
+	bag_btn.visible = v
+	cur_btn.visible = v
+	map_btn.visible = v
+	home_btn.visible = v
+
 func _make_click_through(node: Node) -> void:
 	if node is Control:
 		(node as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -242,13 +271,21 @@ func _make_click_through(node: Node) -> void:
 		_make_click_through(child)
 
 func _build_panels() -> void:
-	panel_layer = CanvasLayer.new()
-	panel_layer.layer = 6
-	panel_layer.visible = false
-	add_child(panel_layer)
-	panel = PANEL_SCRIPT.new()
-	panel.game = self
-	panel_layer.add_child(panel)
+	bag_layer = CanvasLayer.new()
+	bag_layer.layer = 6
+	bag_layer.visible = false
+	add_child(bag_layer)
+	bag = BAG_SCRIPT.new()
+	bag.game = self
+	bag_layer.add_child(bag)
+
+	cur_layer = CanvasLayer.new()
+	cur_layer.layer = 6
+	cur_layer.visible = false
+	add_child(cur_layer)
+	cur = CUR_SCRIPT.new()
+	cur.game = self
+	cur_layer.add_child(cur)
 
 	cards_layer = CanvasLayer.new()
 	cards_layer.layer = 7
@@ -258,19 +295,45 @@ func _build_panels() -> void:
 	cards.game = self
 	cards_layer.add_child(cards)
 
-func open_panel() -> void:
+func open_bag() -> void:
 	if player == null:
 		return
-	panel.player = player
-	panel_layer.visible = true
+	bag.player = player
+	bag_layer.visible = true
 	hud.visible = false
 	is_paused = true
-	panel.refresh()
+	bag.refresh()
+
+func open_currency() -> void:
+	if player == null:
+		return
+	cur.player = player
+	cur_layer.visible = true
+	hud.visible = false
+	is_paused = true
+	cur.refresh()
 
 func close_panel() -> void:
-	panel_layer.visible = false
+	bag_layer.visible = false
+	cur_layer.visible = false
 	hud.visible = true
 	is_paused = false
+	flush_save()
+
+## Persist gear / currency / supports without touching run XP or permanent XP,
+## so crafting done in a run is never lost if the app is closed.
+func flush_save() -> void:
+	if player == null or not is_instance_valid(player):
+		return
+	var d: Dictionary = SAVE.load_data()
+	d["equipment"] = player.equipment
+	d["stash"] = player.stash
+	d["currency"] = player.currency
+	d["supports"] = player.supports
+	d["support_levels"] = player.support_levels
+	d["maps_ready"] = maps_ready
+	d["active_skill"] = GEMS.START_SKILL
+	SAVE.write_data(d)
 
 func open_cards() -> void:
 	cards.open_for(player)
@@ -417,6 +480,7 @@ func open_next_map() -> void:
 
 	spawn_popup("进入地图 T%d　局内等级重置" % map_tier, player.position + Vector2(0, -70), Color(0.85, 0.6, 1.0), 30)
 	_update_hud()
+	flush_save()
 
 # ---------------------------------------------------------------- drops
 
@@ -489,21 +553,14 @@ func _make_currency_drop(pos: Vector2, good: bool) -> void:
 	add_child(d)
 
 func _make_gem_drop(pos: Vector2) -> void:
-	var gem_type := "support"
 	var gem_id := GEMS.random_support()
-	if randf() < 0.35:
-		gem_type = "active"
-		gem_id = GEMS.random_active()
 
 	var d := DROP_SCRIPT.new()
 	d.game = self
 	d.kind = "gem"
-	d.gem_type = gem_type
+	d.gem_type = "support"
 	d.gem_id = gem_id
-	if gem_type == "active":
-		d.tint = GEMS.element_color(str(GEMS.ACTIVE[gem_id]["element"]))
-	else:
-		d.tint = Color(0.55, 0.95, 0.85)
+	d.tint = GEMS.support_color(gem_id)
 	d.position = pos
 	add_child(d)
 
@@ -537,10 +594,10 @@ func _update_hud() -> void:
 	if not player.supports.is_empty():
 		var names: Array = []
 		for s in player.supports:
-			names.append(GEMS.support_name(str(s)))
-		support_text = " · ".join(names)
+			names.append("%s%d" % [GEMS.support_name(str(s)), int(player.support_lv(str(s)))])
+		support_text = "·".join(names)
 	var need: int = 24 + int(player.gem_level) * 12
-	skill_label.text = "技能 %s Lv%d (%d/%d)　｜　辅助 %s　｜　祝福 %d 层　｜　装备 %d/4" % [
+	skill_label.text = "技能 %s Lv%d (%d/%d)　｜　辅助 %s　｜　增益 %d 层　｜　装备 %d/4" % [
 		GEMS.active_name(player.active_skill), player.gem_level, player.gem_xp, need,
 		support_text, _buff_stacks(), player.equipment.size()]
 
@@ -609,8 +666,9 @@ func settle() -> int:
 		d["currency"] = player.currency
 		d["passives"] = player.passives
 		d["talent_points"] = player.passive_points
-		d["active_skill"] = player.active_skill
+		d["active_skill"] = GEMS.START_SKILL
 		d["supports"] = player.supports
+		d["support_levels"] = player.support_levels
 		d["gem_level"] = player.gem_level
 
 	var result: Dictionary = SAVE.level_up_loop(
@@ -635,21 +693,21 @@ func _finish_run(show_overlay: bool) -> void:
 		return
 	is_over = true
 	is_paused = true
-	panel_layer.visible = false
+	bag_layer.visible = false
+	cur_layer.visible = false
 	cards_layer.visible = false
 	hud.visible = true
 	var gained := settle()
 
 	if show_overlay:
+		over_back.visible = true
 		over_label.text = "本局结束"
 		over_label.visible = true
 		over_hint.text = "击杀 %d　分数 %d　金币 %d　局内等级 %d　地图 T%d\n永久经验 +%d　永久等级 Lv %d\n\n点击屏幕返回主页" % [
 			kills, score, coins, player.run_level, map_tier, gained, char_level]
 		over_hint.visible = true
 		tip_label.visible = false
-		panel_btn.visible = false
-		map_btn.visible = false
-		home_btn.visible = false
+		_show_buttons(false)
 		skill_label.visible = false
 		boss_name.visible = false
 		boss_back.visible = false
@@ -683,8 +741,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	if is_paused:
 		return
 
-	if BTN_PANEL.has_point(pos):
-		open_panel()
+	if BTN_BAG.has_point(pos):
+		open_bag()
+		return
+	if BTN_CUR.has_point(pos):
+		open_currency()
 		return
 	if BTN_MAP.has_point(pos):
 		open_next_map()
