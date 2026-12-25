@@ -29,7 +29,7 @@ var char_xp_next := 20
 # temporary run growth
 var run_level := 1
 var run_xp := 0
-var run_xp_next := 6
+var run_xp_next := 12
 
 var damage := 26.0
 var fire_interval := 0.40
@@ -47,9 +47,10 @@ var kill_leech := 0.0
 var buffs: Dictionary = {}
 var fire_infuse := false
 
-var active_skill := "bolt"
+var active_skill := GEMS.START_SKILL
 var supports: Array = []
-var max_supports := 4
+var support_levels: Dictionary = {}
+var max_supports := GEMS.MAX_SUPPORTS
 var gem_level := 1
 var gem_xp := 0
 
@@ -108,6 +109,8 @@ func load_from_save() -> void:
 	var st = d.get("stash", [])
 	if typeof(st) == TYPE_ARRAY:
 		stash = st
+	if stash.size() > ITEMS.STASH_CAP:
+		stash.resize(ITEMS.STASH_CAP)
 
 	var cur = d.get("currency", {})
 	if typeof(cur) == TYPE_DICTIONARY:
@@ -123,19 +126,25 @@ func load_from_save() -> void:
 	for id in passives.keys():
 		apply_passive(str(id))
 
-	active_skill = str(d.get("active_skill", "bolt"))
-	if not GEMS.ACTIVE.has(active_skill):
-		active_skill = "bolt"
+	active_skill = GEMS.START_SKILL
 	var sup = d.get("supports", [])
 	if typeof(sup) == TYPE_ARRAY:
 		supports = sup
+	var slv = d.get("support_levels", {})
+	if typeof(slv) == TYPE_DICTIONARY:
+		support_levels = slv
+	for s in supports:
+		if int(support_levels.get(str(s), 0)) <= 0:
+			support_levels[str(s)] = 1
+	while supports.size() > max_supports:
+		supports.pop_back()
 	gem_level = maxi(1, int(d.get("gem_level", 1)))
 	recalc_equipment()
 
 func reset_run_progress() -> void:
 	run_level = 1
 	run_xp = 0
-	run_xp_next = 6
+	run_xp_next = 12
 	queue_redraw()
 
 func _draw() -> void:
@@ -260,15 +269,13 @@ func equip_from_stash(index: int) -> void:
 	equipment[slot] = item
 	if old != null:
 		stash.append(old)
-	if stash.size() > 8:
-		stash.resize(8)
 	recalc_equipment()
 	queue_redraw()
 
 func unequip(slot: String) -> bool:
 	if not equipment.has(slot):
 		return false
-	if stash.size() >= 8:
+	if stash.size() >= ITEMS.STASH_CAP:
 		return false
 	var item = equipment[slot]
 	equipment.erase(slot)
@@ -278,10 +285,52 @@ func unequip(slot: String) -> bool:
 	return true
 
 func add_equip_item(item: Dictionary) -> bool:
-	if stash.size() >= 8:
+	if stash.size() >= ITEMS.STASH_CAP:
 		return false
 	stash.append(item)
 	return true
+
+func sell_stash_item(index: int) -> Dictionary:
+	if index < 0 or index >= stash.size():
+		return {"ok": false, "msg": "没有选中物品"}
+	var item: Dictionary = stash[index]
+	var gold: int = ITEMS.sell_value(item)
+	var name: String = ITEMS.item_name(item)
+	stash.remove_at(index)
+	return {"ok": true, "msg": "出售 %s，获得 %d 金币" % [name, gold], "gold": gold}
+
+func decompose_stash_item(index: int) -> Dictionary:
+	if index < 0 or index >= stash.size():
+		return {"ok": false, "msg": "没有选中物品"}
+	var item: Dictionary = stash[index]
+	var parts: Array = ITEMS.decompose_parts(item)
+	var name: String = ITEMS.item_name(item)
+	stash.remove_at(index)
+	for p in parts:
+		add_currency(str(p["id"]), int(p["count"]))
+	return {"ok": true, "msg": "分解 %s → %s" % [name, ITEMS.parts_text(parts)]}
+
+func sell_equipped(slot: String) -> Dictionary:
+	if not equipment.has(slot):
+		return {"ok": false, "msg": "该位置没有装备"}
+	var item: Dictionary = equipment[slot]
+	var gold: int = ITEMS.sell_value(item)
+	var name: String = ITEMS.item_name(item)
+	equipment.erase(slot)
+	recalc_equipment()
+	return {"ok": true, "msg": "出售 %s，获得 %d 金币" % [name, gold], "gold": gold}
+
+func decompose_equipped(slot: String) -> Dictionary:
+	if not equipment.has(slot):
+		return {"ok": false, "msg": "该位置没有装备"}
+	var item: Dictionary = equipment[slot]
+	var parts: Array = ITEMS.decompose_parts(item)
+	var name: String = ITEMS.item_name(item)
+	equipment.erase(slot)
+	recalc_equipment()
+	for p in parts:
+		add_currency(str(p["id"]), int(p["count"]))
+	return {"ok": true, "msg": "分解 %s → %s" % [name, ITEMS.parts_text(parts)]}
 
 func add_currency(cid: String, amount: int) -> void:
 	var have: int = int(currency.get(cid, 0))
@@ -292,12 +341,30 @@ func has_currency(cid: String, amount: int = 1) -> bool:
 
 # ---------------------------------------------------------------- gems
 
+func support_lv(id: String) -> int:
+	if not supports.has(id):
+		return 0
+	return maxi(1, int(support_levels.get(id, 1)))
+
 func support_count(id: String) -> int:
-	var n := 0
-	for s in supports:
-		if s == id:
-			n += 1
-	return n
+	return support_lv(id)
+
+## Link a support skill onto the starting skill. Duplicates upgrade its level.
+func link_support(id: String) -> Dictionary:
+	if not GEMS.SUPPORT.has(id):
+		return {"ok": false, "msg": "未知辅助"}
+	var lv := support_lv(id)
+	if lv > 0:
+		var next := mini(lv + 1, 5)
+		support_levels[id] = next
+		queue_redraw()
+		return {"ok": true, "msg": "%s 强化到 Lv%d" % [GEMS.support_name(id), next], "upgrade": true}
+	if supports.size() >= max_supports:
+		return {"ok": false, "msg": "辅助槽已满（%d 个）" % max_supports}
+	supports.append(id)
+	support_levels[id] = 1
+	queue_redraw()
+	return {"ok": true, "msg": "连接 %s，技能形态改变" % GEMS.support_name(id), "upgrade": false}
 
 func _element() -> String:
 	var sk: Dictionary = GEMS.ACTIVE[active_skill]
@@ -317,19 +384,26 @@ func _elements() -> Array:
 func _effective_interval() -> float:
 	var cast_mult: float = 1.0 + float(equip_bonus.get("cast_pct", 0.0)) / 100.0
 	var v: float = fire_interval / cast_mult
-	v *= 1.0 - 0.16 * float(support_count("faster"))
+	v *= 1.0 - 0.14 * float(support_lv("faster"))
 	return maxf(0.08, v)
 
-func _effective_shots() -> int:
-	var sk: Dictionary = GEMS.ACTIVE[active_skill]
-	return mini(shots + int(sk["shots"]) + support_count("multi"), 8)
-
 func _effective_chain() -> int:
-	var sk: Dictionary = GEMS.ACTIVE[active_skill]
-	return mini(chain_count + int(sk["chain"]) + support_count("chain"), 10)
+	return mini(chain_count + support_lv("chain"), 12)
 
 func _range_mult() -> float:
-	return 1.0 + 0.3 * float(support_count("wide"))
+	return 1.0 + 0.30 * float(support_lv("wide"))
+
+func _proj_color() -> Color:
+	var el := _element()
+	var sup_el := ""
+	for s in supports:
+		var sid := str(s)
+		if sid.ends_with("_infuse"):
+			sup_el = sid.replace("_infuse", "")
+			break
+	if sup_el != "":
+		el = sup_el
+	return GEMS.element_color(el)
 
 func _fire() -> void:
 	var enemies := get_tree().get_nodes_in_group("enemies")
@@ -343,51 +417,66 @@ func _fire() -> void:
 	facing = (nearest.global_position - global_position).normalized()
 	queue_redraw()
 
-	var sk: Dictionary = GEMS.ACTIVE[active_skill]
+	var sk: Dictionary = GEMS.ACTIVE.get(active_skill, GEMS.ACTIVE["bolt"])
 	var dmg: float = damage * float(sk["dmg"]) * eff_damage_mult()
 	dmg *= 1.0 + 0.08 * float(gem_level - 1)
+
+	var multi := support_lv("multi")
+	var barrage := support_lv("barrage")
+	var huge := support_lv("huge")
+	var split := support_lv("split")
+	var homing_lv := support_lv("homing")
+	var crit_sup := support_lv("crit")
+
+	var shot_count := mini(1 + multi + (4 if barrage > 0 else 0) + maxi(0, shots - 1), 12)
+	var spread_step := 0.0
+	if shot_count > 1:
+		spread_step = deg_to_rad(15.0 if barrage > 0 else 10.0)
+	if barrage > 0:
+		dmg *= 1.0 - 0.07 * float(barrage)
+	dmg *= 1.0 + 0.15 * float(huge)
+	dmg *= 1.0 + 0.05 * float(maxi(0, supports.size() - 1))
+
 	var elems := _elements()
-	var proj_speed: float = 1020.0 * float(sk["speed"])
-	var shot_count := _effective_shots()
+	var proj_speed: float = 1020.0 * float(sk["speed"]) * (1.0 - 0.12 * float(huge))
 	var chains := _effective_chain()
 	var base_angle := facing.angle()
+	var col := _proj_color()
 
 	for i in range(shot_count):
-		var spread := 0.0
+		var offset := 0.0
 		if shot_count > 1:
-			spread = deg_to_rad(9.0) * (float(i) - float(shot_count - 1) * 0.5)
-		var proj := PROJECTILE_SCRIPT.new()
+			offset = spread_step * (float(i) - float(shot_count - 1) * 0.5)
+		var proj = PROJECTILE_SCRIPT.new()
 		proj.damage = dmg
 		proj.chain_left = chains
-		proj.crit_chance = eff_crit()
+		proj.crit_chance = minf(0.95, eff_crit() + 0.07 * float(crit_sup))
 		proj.crit_mult = eff_critmult()
 		proj.speed = proj_speed
 		proj.elements = elems
-		proj.hit_radius = 24.0 * _range_mult()
+		proj.hit_radius = 24.0 * _range_mult() * (1.0 + 0.55 * float(huge))
 		proj.chain_radius = 330.0 * _range_mult()
-		proj.dir = Vector2.RIGHT.rotated(base_angle + spread)
+		proj.radius_scale = 1.0 + 0.55 * float(huge)
+		proj.turn_rate = 0.12 + 0.22 * float(homing_lv)
+		proj.split_left = 2 * split
+		proj.tint = col
+		proj.dir = Vector2.RIGHT.rotated(base_angle + offset)
 		proj.target = nearest
 		proj.game = game
 		proj.position = global_position
 		get_parent().add_child(proj)
 
 func add_gem(gem_type: String, gem_id: String) -> void:
-	if gem_type == "active":
-		active_skill = gem_id
-		gem_level = 1
-		gem_xp = 0
+	var res := link_support(gem_id)
+	if bool(res["ok"]):
 		if game != null:
-			game.spawn_popup("学会 %s" % GEMS.active_name(gem_id), global_position + Vector2(0, -46), Color(1.0, 0.88, 0.45), 28)
-	elif gem_type == "support":
-		if supports.size() < max_supports and not supports.has(gem_id):
-			supports.append(gem_id)
-			if game != null:
-				game.spawn_popup("镶嵌 %s" % GEMS.support_name(gem_id), global_position + Vector2(0, -46), Color(0.5, 1.0, 0.85), 26)
-		else:
-			if game != null:
-				game.add_coin(8)
-				game.spawn_popup("辅助槽已满 → 兑换 8 金币", global_position + Vector2(0, -46), Color(1.0, 0.82, 0.3), 24)
+			game.spawn_popup(str(res["msg"]), global_position + Vector2(0, -46), Color(0.5, 1.0, 0.85), 25)
+	else:
+		add_currency("transmute", 1)
+		if game != null:
+			game.spawn_popup("辅助槽已满 → 1 蜕变石", global_position + Vector2(0, -46), Color(1.0, 0.82, 0.3), 24)
 	queue_redraw()
+
 
 func add_gem_xp() -> void:
 	if gem_level >= 20:
@@ -528,7 +617,7 @@ func add_run_xp(amount: int) -> void:
 	run_xp += amount
 	while run_xp >= run_xp_next:
 		run_xp -= run_xp_next
-		run_xp_next = int(round(run_xp_next * 1.28)) + 3
+		run_xp_next = int(round(run_xp_next * 1.36)) + 4
 		run_level += 1
 		if game != null:
 			game.spawn_popup("局内 %d 级" % run_level, global_position + Vector2(0, -34), Color(0.6, 1.0, 0.72), 26)

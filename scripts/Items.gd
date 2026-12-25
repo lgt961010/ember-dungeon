@@ -3,6 +3,7 @@ extends RefCounted
 ## Items: equipment, affixes and currency crafting rules.
 
 const SLOTS := ["weapon", "armour", "ring", "amulet"]
+const STASH_CAP := 72
 
 const SLOT_NAMES := {
 	"weapon": "武器",
@@ -252,3 +253,52 @@ static func apply_currency(cid: String, item: Dictionary) -> Dictionary:
 					a["value"] = float(a["value"]) * 1.05
 			return {"ok": true, "msg": "品质 %d%% → %d%%" % [before, int(item["quality"])]}
 	return {"ok": false, "msg": "未知通货"}
+
+## Gold gained by selling an item. Rarity dominates, item level and quality help.
+static func sell_value(item: Dictionary) -> int:
+	var rarity: int = clampi(int(item.get("rarity", 0)), 0, 2)
+	var base: float = float([6.0, 22.0, 68.0][rarity])
+	var ilvl := maxi(1, int(item.get("ilvl", 1)))
+	var quality := int(item.get("quality", 0))
+	var value: float = base * (1.0 + float(ilvl) * 0.05) * (1.0 + float(quality) * 0.03)
+	return maxi(2, int(round(value)))
+
+static func quality_bonus(item: Dictionary) -> int:
+	return int(item.get("quality", 0))
+
+## Break an item down into currency shards.
+static func decompose_parts(item: Dictionary) -> Array:
+	var rarity: int = clampi(int(item.get("rarity", 0)), 0, 2)
+	var parts: Array = []
+	if rarity == 0:
+		parts.append({"id": "transmute", "count": 1})
+	elif rarity == 1:
+		parts.append({"id": "alteration", "count": 1})
+		if randf() < 0.35:
+			parts.append({"id": "augment", "count": 1})
+	else:
+		parts.append({"id": "chaos", "count": 1})
+		if randf() < 0.30:
+			parts.append({"id": "regal", "count": 1})
+		if randf() < 0.12:
+			parts.append({"id": "exalt", "count": 1})
+	if int(item.get("quality", 0)) >= 10:
+		parts.append({"id": "quality", "count": 1})
+	return parts
+
+## Compact name for small cards: trims long affix names instead of clipping.
+static func short_name(item: Dictionary, max_chars: int = 9) -> String:
+	var full := item_name(item)
+	if full.length() <= max_chars:
+		return full
+	return full.substr(0, max_chars - 1) + "…"
+
+static func parts_text(parts: Array) -> String:
+	var bits: Array = []
+	for p in parts:
+		var cid := str(p["id"])
+		var name := cid
+		if CURRENCY.has(cid):
+			name = str(CURRENCY[cid]["name"])
+		bits.append("%s x%d" % [name, int(p["count"])])
+	return "、".join(bits)
