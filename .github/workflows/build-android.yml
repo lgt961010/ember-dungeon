@@ -82,6 +82,11 @@ jobs:
           export/android/debug_keystore_pass = "android"
           EOF
 
+      - name: Generate Chinese font subset
+        run: |
+          python3 -m pip install --quiet fonttools
+          python3 tools/make_font.py
+
       - name: Import project resources
         run: |
           "$HOME/godot/godot" --headless --path . --import || true

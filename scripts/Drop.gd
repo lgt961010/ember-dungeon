@@ -1,0 +1,77 @@
+extends Node2D
+
+## Drop: coin or equipment piece lying on the ground, auto-collected when close.
+
+var kind := "coin"
+var value := 1
+var item_name := ""
+var rarity := 0
+var tint := Color(0.85, 0.88, 0.95)
+var affixes: Array = []
+var game = null
+var life := 40.0
+var phase := 0.0
+var collected := false
+
+func _ready() -> void:
+	add_to_group("drops")
+	phase = randf() * TAU
+	z_index = 2
+	queue_redraw()
+
+func _process(delta: float) -> void:
+	if collected:
+		return
+	if game != null and (game.is_paused or game.is_over):
+		return
+
+	life -= delta
+	if life <= 0.0:
+		queue_free()
+		return
+
+	phase += delta * 3.2
+	queue_redraw()
+
+	var p = game.player if game != null else null
+	if p == null or not is_instance_valid(p):
+		return
+
+	var dist: float = global_position.distance_to(p.global_position)
+	var reach: float = p.pickup_range
+	if dist < reach and reach > 1.0:
+		var pull: float = clampf(1.0 - dist / reach, 0.12, 1.0)
+		var dir: Vector2 = (p.global_position - global_position).normalized()
+		position += dir * (140.0 + 780.0 * pull) * delta
+		if dist < 34.0:
+			_collect(p)
+
+func _collect(p) -> void:
+	collected = true
+	if kind == "coin":
+		var amount: int = maxi(1, int(round(float(value) * p.gold_mult)))
+		game.add_coin(amount)
+	else:
+		p.apply_equip(affixes)
+		game.spawn_popup(item_name, global_position, tint, 26)
+	queue_free()
+
+func _draw() -> void:
+	var bob := sin(phase) * 2.0
+	if kind == "coin":
+		draw_circle(Vector2(0, bob + 4.0), 9.0, Color(0, 0, 0, 0.3))
+		draw_circle(Vector2(0, bob), 9.0, Color(1.0, 0.82, 0.28))
+		draw_circle(Vector2(0, bob), 5.0, Color(1.0, 0.95, 0.65))
+		return
+
+	var s := 13.0
+	var a := sin(phase * 0.8) * 0.5
+	var pts := PackedVector2Array()
+	for i in range(4):
+		var ang: float = a + float(i) * TAU / 4.0
+		pts.append(Vector2(cos(ang), sin(ang)) * s + Vector2(0, bob))
+	draw_circle(Vector2(0, 4), s * 1.35, Color(0, 0, 0, 0.28))
+	draw_colored_polygon(pts, tint)
+	var closed := PackedVector2Array(pts)
+	closed.append(pts[0])
+	draw_polyline(closed, Color(1, 1, 1, 0.85), 2.0)

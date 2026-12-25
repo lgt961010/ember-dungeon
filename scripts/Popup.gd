@@ -2,22 +2,24 @@ extends Node2D
 
 ## Popup: floating combat text that drifts up and fades out.
 
+const UI := preload("res://scripts/Ui.gd")
+
 var text := ""
 var tint := Color.WHITE
-var life := 0.55
-var drift := Vector2(0, -70)
+var font_size := 24
+var life := 0.62
+var drift := Vector2(0, -74)
 
 var label: Label = null
+var total := 0.62
 
 func _ready() -> void:
 	z_index = 20
-	label = Label.new()
-	label.text = text
-	label.add_theme_font_size_override("font_size", 24)
-	label.add_theme_color_override("font_color", tint)
-	label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.75))
-	label.add_theme_constant_override("outline_size", 5)
-	label.position = Vector2(-18, -14)
+	total = life
+	label = UI.label(text, font_size, tint)
+	label.position = Vector2(-60, -font_size * 0.5)
+	label.size = Vector2(120, float(font_size) + 8)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(label)
 
 func _process(delta: float) -> void:
@@ -27,5 +29,5 @@ func _process(delta: float) -> void:
 		return
 	position += drift * delta
 	if label != null:
-		modulate.a = clampf(life / 0.55, 0.0, 1.0)
-		label.scale = Vector2.ONE * (1.0 + (0.55 - life) * 0.25)
+		modulate.a = clampf(life / total, 0.0, 1.0)
+		label.scale = Vector2.ONE * (1.0 + (total - life) * 0.2)
