@@ -1,13 +1,16 @@
 extends Node2D
 
-## Player: movement, auto attack, gems, passives, equipment and currency.
+## Player: movement, auto attack, gems, equipment, temporary run buffs.
+## Permanent character data (level, gear, currency, passives, gems) lives in Save.
 
 signal died
+signal level_up
 
 const PROJECTILE_SCRIPT := preload("res://scripts/Projectile.gd")
 const JOYSTICK_SCRIPT := preload("res://scripts/Joystick.gd")
 const GEMS := preload("res://scripts/Gems.gd")
 const ITEMS := preload("res://scripts/Items.gd")
+const SAVE := preload("res://scripts/Save.gd")
 
 @export var move_speed := 320.0
 @export var max_hp := 100.0
@@ -17,9 +20,17 @@ const ITEMS := preload("res://scripts/Items.gd")
 @export var chain_count := 2
 
 var hp := 100.0
-var level := 1
-var xp := 0
-var xp_to_next := 10
+
+# permanent character
+var char_level := 1
+var char_xp := 0
+var char_xp_next := 20
+
+# temporary run growth
+var run_level := 1
+var run_xp := 0
+var run_xp_next := 6
+
 var damage := 26.0
 var fire_interval := 0.40
 
@@ -33,6 +44,8 @@ var passives: Dictionary = {}
 var damage_reduction := 0.0
 var hp_regen := 0.0
 var kill_leech := 0.0
+var buffs: Dictionary = {}
+var fire_infuse := false
 
 var active_skill := "bolt"
 var supports: Array = []
@@ -60,14 +73,10 @@ var joystick_dir := Vector2.ZERO
 
 func _ready() -> void:
 	add_to_group("player")
-	hp = max_hp
-	damage = base_damage
+	load_from_save()
+	damage = base_damage * (1.0 + SAVE.char_damage_bonus(char_level))
 	fire_interval = attack_interval
-	var starter: Dictionary = ITEMS.make_item("weapon", 0, 5)
-	equipment["weapon"] = starter
-	currency["transmute"] = 3
-	currency["augment"] = 2
-	recalc_equipment()
+	hp = total_hp()
 
 	var cam := Camera2D.new()
 	cam.position_smoothing_enabled = true
@@ -80,6 +89,53 @@ func _ready() -> void:
 	stick = JOYSTICK_SCRIPT.new()
 	stick_layer.add_child(stick)
 
+	queue_redraw()
+
+func load_from_save() -> void:
+	var d := SAVE.load_data()
+	char_level = maxi(1, int(d.get("char_level", 1)))
+	char_xp = int(d.get("char_xp", 0))
+	char_xp_next = maxi(1, int(d.get("char_xp_next", 20)))
+
+	max_hp += SAVE.char_hp_bonus(char_level)
+
+	var eq = d.get("equipment", {})
+	if typeof(eq) == TYPE_DICTIONARY:
+		equipment = eq
+	if equipment.is_empty():
+		equipment["weapon"] = ITEMS.make_item("weapon", 0, 5)
+
+	var st = d.get("stash", [])
+	if typeof(st) == TYPE_ARRAY:
+		stash = st
+
+	var cur = d.get("currency", {})
+	if typeof(cur) == TYPE_DICTIONARY:
+		currency = cur
+	if currency.is_empty():
+		currency["transmute"] = 3
+		currency["augment"] = 2
+
+	var ps = d.get("passives", {})
+	if typeof(ps) == TYPE_DICTIONARY:
+		passives = ps
+	passive_points = int(d.get("talent_points", 0))
+	for id in passives.keys():
+		apply_passive(str(id))
+
+	active_skill = str(d.get("active_skill", "bolt"))
+	if not GEMS.ACTIVE.has(active_skill):
+		active_skill = "bolt"
+	var sup = d.get("supports", [])
+	if typeof(sup) == TYPE_ARRAY:
+		supports = sup
+	gem_level = maxi(1, int(d.get("gem_level", 1)))
+	recalc_equipment()
+
+func reset_run_progress() -> void:
+	run_level = 1
+	run_xp = 0
+	run_xp_next = 6
 	queue_redraw()
 
 func _draw() -> void:
@@ -254,6 +310,8 @@ func _elements() -> Array:
 			var el: String = str(s).replace("_infuse", "")
 			if not list.has(el):
 				list.append(el)
+	if fire_infuse and not list.has("fire"):
+		list.append("fire")
 	return list
 
 func _effective_interval() -> float:
@@ -342,7 +400,7 @@ func add_gem_xp() -> void:
 		if game != null:
 			game.spawn_popup("技能宝石 %d 级" % gem_level, global_position + Vector2(0, -58), Color(0.7, 0.9, 1.0), 24)
 
-# ---------------------------------------------------------------- passives
+# ---------------------------------------------------------------- passives (permanent)
 
 func apply_passive(id: String) -> void:
 	match id:
@@ -390,6 +448,40 @@ func apply_passive(id: String) -> void:
 func can_buy_passive(id: String) -> bool:
 	return passive_points > 0 and not passives.has(id)
 
+# ---------------------------------------------------------------- temporary run buffs
+
+func apply_buff(id: String) -> void:
+	buffs[id] = int(buffs.get(id, 0)) + 1
+	match id:
+		"power":
+			damage *= 1.12
+		"haste":
+			fire_interval = maxf(0.08, fire_interval * 0.92)
+		"multi":
+			shots = mini(shots + 1, 8)
+		"chain":
+			chain_count = mini(chain_count + 1, 12)
+		"vitality":
+			max_hp += 25.0
+			hp = minf(total_hp(), hp + 25.0)
+		"swift":
+			move_speed = minf(move_speed * 1.07, 640.0)
+		"crit":
+			crit_chance = minf(crit_chance + 0.06, 0.85)
+		"critdmg":
+			crit_mult += 0.35
+		"pickup":
+			pickup_range = minf(pickup_range + 45.0, 900.0)
+		"greed":
+			gold_mult += 0.25
+		"regen":
+			hp_regen += 0.6
+		"leech":
+			kill_leech += 1.5
+		"ignite":
+			fire_infuse = true
+	queue_redraw()
+
 func on_kill() -> void:
 	if kill_leech > 0.0:
 		hp = minf(total_hp(), hp + kill_leech)
@@ -431,15 +523,19 @@ func take_damage(amount: float) -> void:
 func heal(amount: float) -> void:
 	hp = minf(total_hp(), hp + amount)
 
-func add_xp(amount: int) -> void:
-	xp += amount
-	while xp >= xp_to_next:
-		xp -= xp_to_next
-		xp_to_next = int(round(xp_to_next * 1.32)) + 2
-		level += 1
-		passive_points += 1
+## Only temporary run level grows here; permanent level is earned at settlement.
+func add_run_xp(amount: int) -> void:
+	run_xp += amount
+	while run_xp >= run_xp_next:
+		run_xp -= run_xp_next
+		run_xp_next = int(round(run_xp_next * 1.28)) + 3
+		run_level += 1
 		if game != null:
-			game.spawn_popup("等级 %d  天赋点 +1" % level, global_position + Vector2(0, -34), Color(0.6, 1.0, 0.72), 26)
+			game.spawn_popup("局内 %d 级" % run_level, global_position + Vector2(0, -34), Color(0.6, 1.0, 0.72), 26)
+		level_up.emit()
+
+func add_xp(amount: int) -> void:
+	add_run_xp(amount)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if game != null and (game.is_over or game.is_paused):
