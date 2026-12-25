@@ -22,6 +22,7 @@ static func default_data() -> Dictionary:
 		"currency": {},
 		"active_skill": "bolt",
 		"supports": [],
+		"support_levels": {},
 		"gem_level": 1,
 	}
 
