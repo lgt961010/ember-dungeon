@@ -1,0 +1,26 @@
+; EmberDungeon - 2D top-down horde ARPG prototype (Godot 4.3)
+
+config_version=5
+
+[application]
+
+config/name="EmberDungeon"
+config/description="2D top-down horde ARPG prototype"
+run/main_scene="res://Main.tscn"
+config/features=PackedStringArray("4.3", "Mobile")
+config/icon="res://icon.svg"
+
+[display]
+
+window/size/viewport_width=720
+window/size/viewport_height=1280
+window/size/window_width_override=405
+window/size/window_height_override=720
+window/stretch/mode="canvas_items"
+window/handheld/orientation=1
+
+[rendering]
+
+renderer/rendering_method="mobile"
+renderer/rendering_method.mobile="mobile"
+environment/defaults/default_clear_color=Color(0.03, 0.04, 0.08, 1)
