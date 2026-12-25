@@ -1,11 +1,13 @@
 extends Node2D
 
-## Player: joystick / WASD movement, auto attack, chain lightning, talents, gear.
+## Player: movement, auto attack, gems, passives, equipment and currency.
 
 signal died
 
 const PROJECTILE_SCRIPT := preload("res://scripts/Projectile.gd")
 const JOYSTICK_SCRIPT := preload("res://scripts/Joystick.gd")
+const GEMS := preload("res://scripts/Gems.gd")
+const ITEMS := preload("res://scripts/Items.gd")
 
 @export var move_speed := 320.0
 @export var max_hp := 100.0
@@ -25,7 +27,23 @@ var crit_chance := 0.05
 var crit_mult := 2.0
 var pickup_range := 230.0
 var gold_mult := 1.0
-var pending_choices := 0
+
+var passive_points := 0
+var passives: Dictionary = {}
+var damage_reduction := 0.0
+var hp_regen := 0.0
+var kill_leech := 0.0
+
+var active_skill := "bolt"
+var supports: Array = []
+var max_supports := 4
+var gem_level := 1
+var gem_xp := 0
+
+var equipment: Dictionary = {}
+var stash: Array = []
+var currency: Dictionary = {}
+var equip_bonus: Dictionary = {}
 
 var game = null
 var arena_half := Vector2(1500.0, 850.0)
@@ -45,6 +63,11 @@ func _ready() -> void:
 	hp = max_hp
 	damage = base_damage
 	fire_interval = attack_interval
+	var starter: Dictionary = ITEMS.make_item("weapon", 0, 5)
+	equipment["weapon"] = starter
+	currency["transmute"] = 3
+	currency["augment"] = 2
+	recalc_equipment()
 
 	var cam := Camera2D.new()
 	cam.position_smoothing_enabled = true
@@ -70,6 +93,14 @@ func _draw() -> void:
 	var aim := facing.normalized() * 27.0
 	draw_line(Vector2.ZERO, aim, Color(1.0, 0.95, 0.6, 0.95), 5.0)
 
+	var el := _element()
+	var orbit := Color(0.55, 0.75, 1.0, 0.55)
+	if el == "fire":
+		orbit = Color(1.0, 0.55, 0.22, 0.75)
+	elif el == "cold":
+		orbit = Color(0.55, 0.88, 1.0, 0.75)
+	draw_arc(Vector2.ZERO, 34.0, 0.0, TAU, 32, orbit, 2.5)
+
 func _process(delta: float) -> void:
 	if hurt_flash > 0.0:
 		hurt_flash = maxf(0.0, hurt_flash - delta)
@@ -78,9 +109,13 @@ func _process(delta: float) -> void:
 	if game != null and (game.is_over or game.is_paused):
 		return
 
+	var regen := eff_regen()
+	if regen > 0.0 and hp < total_hp():
+		hp = minf(total_hp(), hp + regen * delta)
+
 	attack_timer -= delta
 	if attack_timer <= 0.0:
-		attack_timer = fire_interval
+		attack_timer = _effective_interval()
 		_fire()
 
 func _physics_process(delta: float) -> void:
@@ -107,9 +142,136 @@ func _physics_process(delta: float) -> void:
 		facing = dir
 		queue_redraw()
 
-	position += dir * move_speed * delta
+	position += dir * eff_move() * delta
 	position.x = clampf(position.x, -arena_half.x, arena_half.x)
 	position.y = clampf(position.y, -arena_half.y, arena_half.y)
+
+# ---------------------------------------------------------------- derived stats
+
+func total_hp() -> float:
+	return max_hp + float(equip_bonus.get("life_add", 0.0))
+
+func eff_move() -> float:
+	return move_speed * (1.0 + float(equip_bonus.get("move_pct", 0.0)) / 100.0)
+
+func eff_pickup() -> float:
+	return pickup_range + float(equip_bonus.get("pickup_add", 0.0))
+
+func eff_gold() -> float:
+	return gold_mult * (1.0 + float(equip_bonus.get("gold_pct", 0.0)) / 100.0)
+
+func eff_regen() -> float:
+	return hp_regen + float(equip_bonus.get("regen_add", 0.0))
+
+func eff_crit() -> float:
+	return minf(crit_chance + float(equip_bonus.get("crit_add", 0.0)) / 100.0, 0.85)
+
+func eff_critmult() -> float:
+	return crit_mult + float(equip_bonus.get("critmult_add", 0.0)) / 100.0
+
+func eff_damage_mult() -> float:
+	return 1.0 + float(equip_bonus.get("damage_pct", 0.0)) / 100.0
+
+func eff_dr() -> float:
+	var dr: float = damage_reduction
+	dr += float(equip_bonus.get("armour_add", 0.0)) / 100.0
+	dr += float(equip_bonus.get("res_add", 0.0)) / 300.0
+	return clampf(dr, 0.0, 0.75)
+
+func recalc_equipment() -> void:
+	var acc := {
+		"damage_pct": 0.0, "cast_pct": 0.0, "crit_add": 0.0, "critmult_add": 0.0,
+		"life_add": 0.0, "armour_add": 0.0, "res_add": 0.0, "regen_add": 0.0,
+		"gold_pct": 0.0, "pickup_add": 0.0, "move_pct": 0.0,
+	}
+	for slot in equipment.keys():
+		var item = equipment[slot]
+		if item == null:
+			continue
+		var one: Dictionary = ITEMS.bonus_of(item)
+		for key in one.keys():
+			acc[key] = float(acc.get(key, 0.0)) + float(one[key])
+	equip_bonus = acc
+	hp = minf(hp, total_hp())
+
+func equip_from_stash(index: int) -> void:
+	if index < 0 or index >= stash.size():
+		return
+	var item: Dictionary = stash[index]
+	var slot := str(item["slot"])
+	var old = equipment.get(slot, null)
+	stash.remove_at(index)
+	equipment[slot] = item
+	if old != null:
+		stash.append(old)
+	if stash.size() > 8:
+		stash.resize(8)
+	recalc_equipment()
+	queue_redraw()
+
+func unequip(slot: String) -> bool:
+	if not equipment.has(slot):
+		return false
+	if stash.size() >= 8:
+		return false
+	var item = equipment[slot]
+	equipment.erase(slot)
+	stash.append(item)
+	recalc_equipment()
+	queue_redraw()
+	return true
+
+func add_equip_item(item: Dictionary) -> bool:
+	if stash.size() >= 8:
+		return false
+	stash.append(item)
+	return true
+
+func add_currency(cid: String, amount: int) -> void:
+	var have: int = int(currency.get(cid, 0))
+	currency[cid] = have + amount
+
+func has_currency(cid: String, amount: int = 1) -> bool:
+	return int(currency.get(cid, 0)) >= amount
+
+# ---------------------------------------------------------------- gems
+
+func support_count(id: String) -> int:
+	var n := 0
+	for s in supports:
+		if s == id:
+			n += 1
+	return n
+
+func _element() -> String:
+	var sk: Dictionary = GEMS.ACTIVE[active_skill]
+	return str(sk["element"])
+
+func _elements() -> Array:
+	var list: Array = [_element()]
+	for s in supports:
+		if str(s).ends_with("_infuse"):
+			var el: String = str(s).replace("_infuse", "")
+			if not list.has(el):
+				list.append(el)
+	return list
+
+func _effective_interval() -> float:
+	var cast_mult: float = 1.0 + float(equip_bonus.get("cast_pct", 0.0)) / 100.0
+	var v: float = fire_interval / cast_mult
+	v *= 1.0 - 0.16 * float(support_count("faster"))
+	return maxf(0.08, v)
+
+func _effective_shots() -> int:
+	var sk: Dictionary = GEMS.ACTIVE[active_skill]
+	return mini(shots + int(sk["shots"]) + support_count("multi"), 8)
+
+func _effective_chain() -> int:
+	var sk: Dictionary = GEMS.ACTIVE[active_skill]
+	return mini(chain_count + int(sk["chain"]) + support_count("chain"), 10)
+
+func _range_mult() -> float:
+	return 1.0 + 0.3 * float(support_count("wide"))
 
 func _fire() -> void:
 	var enemies := get_tree().get_nodes_in_group("enemies")
@@ -123,22 +285,117 @@ func _fire() -> void:
 	facing = (nearest.global_position - global_position).normalized()
 	queue_redraw()
 
-	var shot_count := maxi(1, shots)
+	var sk: Dictionary = GEMS.ACTIVE[active_skill]
+	var dmg: float = damage * float(sk["dmg"]) * eff_damage_mult()
+	dmg *= 1.0 + 0.08 * float(gem_level - 1)
+	var elems := _elements()
+	var proj_speed: float = 1020.0 * float(sk["speed"])
+	var shot_count := _effective_shots()
+	var chains := _effective_chain()
 	var base_angle := facing.angle()
+
 	for i in range(shot_count):
 		var spread := 0.0
 		if shot_count > 1:
 			spread = deg_to_rad(9.0) * (float(i) - float(shot_count - 1) * 0.5)
 		var proj := PROJECTILE_SCRIPT.new()
-		proj.damage = damage
-		proj.chain_left = chain_count
-		proj.crit_chance = crit_chance
-		proj.crit_mult = crit_mult
+		proj.damage = dmg
+		proj.chain_left = chains
+		proj.crit_chance = eff_crit()
+		proj.crit_mult = eff_critmult()
+		proj.speed = proj_speed
+		proj.elements = elems
+		proj.hit_radius = 24.0 * _range_mult()
+		proj.chain_radius = 330.0 * _range_mult()
 		proj.dir = Vector2.RIGHT.rotated(base_angle + spread)
 		proj.target = nearest
 		proj.game = game
 		proj.position = global_position
 		get_parent().add_child(proj)
+
+func add_gem(gem_type: String, gem_id: String) -> void:
+	if gem_type == "active":
+		active_skill = gem_id
+		gem_level = 1
+		gem_xp = 0
+		if game != null:
+			game.spawn_popup("学会 %s" % GEMS.active_name(gem_id), global_position + Vector2(0, -46), Color(1.0, 0.88, 0.45), 28)
+	elif gem_type == "support":
+		if supports.size() < max_supports and not supports.has(gem_id):
+			supports.append(gem_id)
+			if game != null:
+				game.spawn_popup("镶嵌 %s" % GEMS.support_name(gem_id), global_position + Vector2(0, -46), Color(0.5, 1.0, 0.85), 26)
+		else:
+			if game != null:
+				game.add_coin(8)
+				game.spawn_popup("辅助槽已满 → 兑换 8 金币", global_position + Vector2(0, -46), Color(1.0, 0.82, 0.3), 24)
+	queue_redraw()
+
+func add_gem_xp() -> void:
+	if gem_level >= 20:
+		return
+	gem_xp += 1
+	var need: int = 24 + gem_level * 12
+	if gem_xp >= need:
+		gem_xp = 0
+		gem_level += 1
+		if game != null:
+			game.spawn_popup("技能宝石 %d 级" % gem_level, global_position + Vector2(0, -58), Color(0.7, 0.9, 1.0), 24)
+
+# ---------------------------------------------------------------- passives
+
+func apply_passive(id: String) -> void:
+	match id:
+		"t_dmg":
+			damage *= 1.08
+		"t_cast":
+			fire_interval = maxf(0.08, fire_interval * 0.94)
+		"t_crit":
+			crit_chance = minf(crit_chance + 0.07, 0.80)
+		"t_chain":
+			chain_count = mini(chain_count + 1, 10)
+		"t_critdmg":
+			crit_mult += 0.30
+		"t_key":
+			damage *= 1.35
+			crit_chance = minf(crit_chance + 0.10, 0.85)
+		"r_move":
+			move_speed = minf(move_speed * 1.06, 620.0)
+		"r_pickup":
+			pickup_range = minf(pickup_range + 30.0, 820.0)
+		"r_cast":
+			fire_interval = maxf(0.08, fire_interval * 0.94)
+		"r_proj":
+			shots = mini(shots + 1, 6)
+		"r_evade":
+			damage_reduction = minf(damage_reduction + 0.06, 0.65)
+		"r_key":
+			move_speed = minf(move_speed * 1.20, 700.0)
+			fire_interval = maxf(0.08, fire_interval * 0.85)
+		"g_hp":
+			max_hp += 20.0
+			hp = minf(total_hp(), hp + 20.0)
+		"g_armor":
+			damage_reduction = minf(damage_reduction + 0.06, 0.65)
+		"g_regen":
+			hp_regen += 1.0
+		"g_leech":
+			kill_leech += 1.0
+		"g_key":
+			max_hp += 80.0
+			hp = minf(total_hp(), hp + 80.0)
+			damage_reduction = minf(damage_reduction + 0.15, 0.65)
+	queue_redraw()
+
+func can_buy_passive(id: String) -> bool:
+	return passive_points > 0 and not passives.has(id)
+
+func on_kill() -> void:
+	if kill_leech > 0.0:
+		hp = minf(total_hp(), hp + kill_leech)
+	add_gem_xp()
+
+# ---------------------------------------------------------------- core
 
 func _nearest_enemy(list: Array, from_pos: Vector2) -> Node2D:
 	var best: Node2D = null
@@ -157,11 +414,12 @@ func _nearest_enemy(list: Array, from_pos: Vector2) -> Node2D:
 func take_damage(amount: float) -> void:
 	if game != null and (game.is_over or game.is_paused):
 		return
-	hp -= amount
+	var taken: float = amount * (1.0 - eff_dr())
+	hp -= taken
 	hurt_flash = 0.12
 	queue_redraw()
 	if game != null:
-		game.spawn_popup("-%d" % int(amount), global_position, Color(1.0, 0.45, 0.45), 26)
+		game.spawn_popup("-%d" % int(round(taken)), global_position, Color(1.0, 0.45, 0.45), 26)
 	if hp <= 0.0:
 		hp = 0.0
 		joystick_active = false
@@ -170,58 +428,18 @@ func take_damage(amount: float) -> void:
 			stick.queue_redraw()
 		died.emit()
 
+func heal(amount: float) -> void:
+	hp = minf(total_hp(), hp + amount)
+
 func add_xp(amount: int) -> void:
 	xp += amount
 	while xp >= xp_to_next:
 		xp -= xp_to_next
 		xp_to_next = int(round(xp_to_next * 1.32)) + 2
 		level += 1
-		pending_choices += 1
+		passive_points += 1
 		if game != null:
-			game.spawn_popup("等级 %d" % level, global_position + Vector2(0, -34), Color(0.6, 1.0, 0.72), 28)
-
-func apply_talent(id: String) -> void:
-	match id:
-		"dmg":
-			damage *= 1.25
-		"cast":
-			fire_interval = maxf(0.10, fire_interval * 0.85)
-		"shot":
-			shots = mini(shots + 1, 5)
-		"chain":
-			chain_count = mini(chain_count + 1, 8)
-		"move":
-			move_speed = minf(move_speed * 1.12, 560.0)
-		"hp":
-			max_hp += 30.0
-			hp = minf(max_hp, hp + 30.0)
-		"greed":
-			pickup_range = minf(pickup_range + 60.0, 700.0)
-			gold_mult *= 1.25
-	queue_redraw()
-
-func apply_equip(affixes: Array) -> void:
-	for affix in affixes:
-		match affix:
-			"锋锐":
-				damage *= 1.0 + randf_range(0.08, 0.14)
-			"急速":
-				fire_interval = maxf(0.10, fire_interval * (1.0 - randf_range(0.05, 0.09)))
-			"疾风":
-				move_speed = minf(move_speed * (1.0 + randf_range(0.04, 0.08)), 620.0)
-			"坚韧":
-				var bonus := randf_range(12.0, 22.0)
-				max_hp += bonus
-				hp = minf(max_hp, hp + bonus)
-			"贪婪":
-				pickup_range = minf(pickup_range + randf_range(25.0, 45.0), 760.0)
-			"暴虐":
-				crit_chance = minf(crit_chance + randf_range(0.04, 0.08), 0.65)
-			"迅雷":
-				chain_count = mini(chain_count + 1, 8)
-			"散射":
-				shots = mini(shots + 1, 5)
-	queue_redraw()
+			game.spawn_popup("等级 %d  天赋点 +1" % level, global_position + Vector2(0, -34), Color(0.6, 1.0, 0.72), 26)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if game != null and (game.is_over or game.is_paused):
@@ -248,7 +466,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		moved = true
 
 	if pressed:
-		if pos.x < 620.0:
+		if pos.x < 620.0 and pos.y > 120.0:
 			joystick_active = true
 			joystick_origin = pos
 			joystick_dir = Vector2.ZERO
