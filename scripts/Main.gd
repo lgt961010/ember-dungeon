@@ -1,6 +1,6 @@
 extends Node2D
 
-## Main: arena, HUD, spawning, drops, talent choices and the boss cycle.
+## Main: arena, HUD, spawning, loot, maps, talent tree and crafting panel.
 
 const PLAYER_SCRIPT := preload("res://scripts/Player.gd")
 const ENEMY_SCRIPT := preload("res://scripts/Enemy.gd")
@@ -9,20 +9,27 @@ const POPUP_SCRIPT := preload("res://scripts/Popup.gd")
 const DROP_SCRIPT := preload("res://scripts/Drop.gd")
 const GRID_SCRIPT := preload("res://scripts/Grid.gd")
 const UI := preload("res://scripts/Ui.gd")
+const ITEMS := preload("res://scripts/Items.gd")
+const GEMS := preload("res://scripts/Gems.gd")
+const TREE_SCRIPT := preload("res://scripts/TalentTree.gd")
+const PANEL_SCRIPT := preload("res://scripts/CraftPanel.gd")
 
 const ARENA_HALF := Vector2(1500.0, 850.0)
 const VIEW := Vector2(1280.0, 720.0)
 const BOSS_INTERVAL := 45.0
 const BOSS_START := 40.0
 
-const TALENTS := [
-	{"id": "dmg", "name": "雷刃强化", "desc": "闪电箭伤害 +25%"},
-	{"id": "cast", "name": "迅捷施法", "desc": "施法速度 +15%"},
-	{"id": "shot", "name": "多重雷矢", "desc": "弹道 +1（上限 5 道）"},
-	{"id": "chain", "name": "连锁共鸣", "desc": "连锁次数 +1"},
-	{"id": "move", "name": "猎手步伐", "desc": "移动速度 +12%"},
-	{"id": "hp", "name": "钢铁体魄", "desc": "最大生命 +30 并回复 30"},
-	{"id": "greed", "name": "贪婪之握", "desc": "拾取范围 +60，金币 +25%"},
+const BTN_TALENT := Rect2(1112, 14, 156, 44)
+const BTN_PANEL := Rect2(1112, 66, 156, 44)
+const BTN_MAP := Rect2(1112, 118, 156, 44)
+
+const MAP_MODS := [
+	{"name": "怪物生命", "kind": "hp", "min": 20.0, "max": 45.0},
+	{"name": "怪物伤害", "kind": "dmg", "min": 15.0, "max": 35.0},
+	{"name": "怪物数量", "kind": "count", "min": 25.0, "max": 55.0},
+	{"name": "掉落数量", "kind": "loot", "min": 30.0, "max": 70.0},
+	{"name": "物品稀有度", "kind": "rarity", "min": 40.0, "max": 90.0},
+	{"name": "怪物速度", "kind": "speed", "min": 10.0, "max": 22.0},
 ]
 
 @export var spawn_interval := 0.38
@@ -36,16 +43,27 @@ var run_time := 0.0
 var spawn_timer := 0.0
 var is_over := false
 var is_paused := false
-var is_choosing := false
 
 var player = null
 var boss = null
 var boss_tier := 0
 var next_boss_time := BOSS_START
 
+var map_tier := 1
+var maps_ready := 1
+var map_lines: Array = []
+var enemy_hp_mult := 1.0
+var enemy_dmg_mult := 1.0
+var enemy_speed_mult := 1.0
+var loot_mult := 1.0
+var rarity_mult := 1.0
+var spawn_mult := 1.0
+
 var hud: CanvasLayer = null
 var hud_root: Control = null
 var stat_label: Label = null
+var map_label: Label = null
+var skill_label: Label = null
 var hp_fill: ColorRect = null
 var xp_fill: ColorRect = null
 var boss_name: Label = null
@@ -54,19 +72,25 @@ var boss_fill: ColorRect = null
 var tip_label: Label = null
 var over_label: Label = null
 var over_hint: Label = null
+var talent_btn: Label = null
+var panel_btn: Label = null
+var map_btn: Label = null
 
-var choice_layer: CanvasLayer = null
-var choice_title: Label = null
-var choice_rects: Array = []
-var choice_ids: Array = []
-var card_nodes: Array = []
+var tree_layer: CanvasLayer = null
+var tree = null
+var panel_layer: CanvasLayer = null
+var panel = null
+
+var points_seen := 0
 
 func _ready() -> void:
 	randomize()
 	_build_grid()
 	_build_hud()
-	_build_choice_ui()
+	_build_panels()
 	_spawn_player()
+	_apply_map_scaling()
+	_update_hud()
 
 func _build_grid() -> void:
 	var grid := Node2D.new()
@@ -76,6 +100,26 @@ func _build_grid() -> void:
 	add_child(grid)
 
 # ---------------------------------------------------------------- HUD
+
+func _make_button(rect: Rect2, text: String, color: Color) -> Label:
+	var back := ColorRect.new()
+	back.position = rect.position
+	back.size = rect.size
+	back.color = Color(0.08, 0.13, 0.22, 0.92)
+	hud_root.add_child(back)
+
+	var edge := ColorRect.new()
+	edge.position = rect.position
+	edge.size = Vector2(rect.size.x, 2)
+	edge.color = color
+	hud_root.add_child(edge)
+
+	var lb := UI.label(text, 20, UI.C_TEXT)
+	lb.position = Vector2(rect.position.x, rect.position.y + 10)
+	lb.size = Vector2(rect.size.x, 26)
+	lb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hud_root.add_child(lb)
+	return lb
 
 func _build_hud() -> void:
 	hud = CanvasLayer.new()
@@ -90,58 +134,72 @@ func _build_hud() -> void:
 	hud.add_child(hud_root)
 
 	stat_label = UI.label("击杀 0   分数 0   金币 0   等级 1", 26, UI.C_TEXT)
-	stat_label.position = Vector2(28, 16)
-	stat_label.size = Vector2(900, 34)
+	stat_label.position = Vector2(28, 14)
+	stat_label.size = Vector2(620, 32)
 	hud_root.add_child(stat_label)
 
 	var hp_back := ColorRect.new()
-	hp_back.position = Vector2(28, 60)
-	hp_back.size = Vector2(430, 22)
+	hp_back.position = Vector2(28, 54)
+	hp_back.size = Vector2(430, 20)
 	hp_back.color = Color(0.10, 0.12, 0.18, 0.9)
 	hud_root.add_child(hp_back)
 
 	hp_fill = ColorRect.new()
-	hp_fill.position = Vector2(31, 63)
-	hp_fill.size = Vector2(424, 16)
+	hp_fill.position = Vector2(31, 57)
+	hp_fill.size = Vector2(424, 14)
 	hp_fill.color = Color(0.95, 0.33, 0.42)
 	hud_root.add_child(hp_fill)
 
 	var xp_back := ColorRect.new()
-	xp_back.position = Vector2(28, 88)
-	xp_back.size = Vector2(430, 10)
+	xp_back.position = Vector2(28, 80)
+	xp_back.size = Vector2(430, 8)
 	xp_back.color = Color(0.10, 0.12, 0.18, 0.9)
 	hud_root.add_child(xp_back)
 
 	xp_fill = ColorRect.new()
-	xp_fill.position = Vector2(30, 90)
-	xp_fill.size = Vector2(0, 6)
+	xp_fill.position = Vector2(30, 82)
+	xp_fill.size = Vector2(0, 4)
 	xp_fill.color = Color(0.35, 0.78, 1.0)
 	hud_root.add_child(xp_fill)
 
+	map_label = UI.label("地图 T1", 17, UI.C_DIM)
+	map_label.position = Vector2(28, 94)
+	map_label.size = Vector2(600, 50)
+	hud_root.add_child(map_label)
+
 	boss_back = ColorRect.new()
-	boss_back.position = Vector2(280, 128)
-	boss_back.size = Vector2(720, 20)
+	boss_back.position = Vector2(280, 150)
+	boss_back.size = Vector2(720, 18)
 	boss_back.color = Color(0.09, 0.06, 0.10, 0.92)
 	boss_back.visible = false
 	hud_root.add_child(boss_back)
 
 	boss_fill = ColorRect.new()
-	boss_fill.position = Vector2(283, 131)
-	boss_fill.size = Vector2(714, 14)
+	boss_fill.position = Vector2(283, 153)
+	boss_fill.size = Vector2(714, 12)
 	boss_fill.color = Color(1.0, 0.52, 0.22)
 	boss_fill.visible = false
 	hud_root.add_child(boss_fill)
 
-	boss_name = UI.label("", 24, UI.C_GOLD)
-	boss_name.position = Vector2(280, 100)
-	boss_name.size = Vector2(720, 30)
+	boss_name = UI.label("", 22, UI.C_GOLD)
+	boss_name.position = Vector2(280, 124)
+	boss_name.size = Vector2(720, 26)
 	boss_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	boss_name.visible = false
 	hud_root.add_child(boss_name)
 
-	tip_label = UI.label("左侧拖动移动　·　PC 用 WASD　·　自动攻击", 20, UI.C_DIM)
-	tip_label.position = Vector2(0, VIEW.y - 44)
-	tip_label.size = Vector2(VIEW.x, 30)
+	talent_btn = _make_button(BTN_TALENT, "天赋 0", UI.C_GOLD)
+	panel_btn = _make_button(BTN_PANEL, "装备 / 通货", UI.C_BLUE)
+	map_btn = _make_button(BTN_MAP, "开启地图 1", Color(0.85, 0.45, 0.95))
+
+	skill_label = UI.label("", 17, UI.C_TEXT)
+	skill_label.position = Vector2(28, 664)
+	skill_label.size = Vector2(900, 24)
+	hud_root.add_child(skill_label)
+
+	tip_label = UI.label("左侧拖动移动　·　自动攻击　·　拾取通货可做装　·　点亮天赋变强", 16, UI.C_DIM)
+	tip_label.position = Vector2(0, 690)
+	tip_label.size = Vector2(VIEW.x, 24)
 	tip_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hud_root.add_child(tip_label)
 
@@ -152,16 +210,14 @@ func _build_hud() -> void:
 	over_label.visible = false
 	hud_root.add_child(over_label)
 
-	over_hint = UI.label("", 28, UI.C_TEXT)
+	over_hint = UI.label("", 26, UI.C_TEXT)
 	over_hint.position = Vector2(0, 320)
-	over_hint.size = Vector2(VIEW.x, 120)
+	over_hint.size = Vector2(VIEW.x, 140)
 	over_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	over_hint.visible = false
 	hud_root.add_child(over_hint)
 
 	_make_click_through(hud_root)
-
-# ---------------------------------------------------------------- talent cards
 
 func _make_click_through(node: Node) -> void:
 	if node is Control:
@@ -169,92 +225,52 @@ func _make_click_through(node: Node) -> void:
 	for child in node.get_children():
 		_make_click_through(child)
 
-func _build_choice_ui() -> void:
-	choice_layer = CanvasLayer.new()
-	choice_layer.layer = 5
-	choice_layer.visible = false
-	add_child(choice_layer)
+func _build_panels() -> void:
+	tree_layer = CanvasLayer.new()
+	tree_layer.layer = 5
+	tree_layer.visible = false
+	add_child(tree_layer)
+	tree = TREE_SCRIPT.new()
+	tree.game = self
+	tree_layer.add_child(tree)
 
-	var root := Control.new()
-	root.set_anchors_preset(Control.PRESET_FULL_RECT)
-	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.theme = UI.make_theme()
-	choice_layer.add_child(root)
+	panel_layer = CanvasLayer.new()
+	panel_layer.layer = 6
+	panel_layer.visible = false
+	add_child(panel_layer)
+	panel = PANEL_SCRIPT.new()
+	panel.game = self
+	panel_layer.add_child(panel)
 
-	var dim := ColorRect.new()
-	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	dim.color = Color(0.02, 0.03, 0.07, 0.78)
-	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(dim)
-
-	choice_title = UI.label("升 级 ！  选 择 一 项 天 赋", 44, UI.C_GOLD)
-	choice_title.position = Vector2(0, 120)
-	choice_title.size = Vector2(VIEW.x, 60)
-	choice_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	root.add_child(choice_title)
-
-	for i in range(3):
-		var x := 190.0 + float(i) * 310.0
-		var border := ColorRect.new()
-		border.position = Vector2(x - 3, 227)
-		border.size = Vector2(286, 306)
-		border.color = Color(0.35, 0.65, 1.0, 0.55)
-		root.add_child(border)
-
-		var card := ColorRect.new()
-		card.position = Vector2(x, 230)
-		card.size = Vector2(280, 300)
-		card.color = Color(0.09, 0.13, 0.24, 0.96)
-		root.add_child(card)
-
-		var name_lb := UI.label("", 34, UI.C_TEXT)
-		name_lb.position = Vector2(x + 20, 258)
-		name_lb.size = Vector2(240, 46)
-		root.add_child(name_lb)
-
-		var desc_lb := UI.label("", 21, UI.C_DIM)
-		desc_lb.position = Vector2(x + 20, 320)
-		desc_lb.size = Vector2(240, 140)
-		desc_lb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		root.add_child(desc_lb)
-
-		var tip := UI.label("点击选择", 18, Color(0.45, 0.72, 1.0, 0.85))
-		tip.position = Vector2(x + 20, 482)
-		tip.size = Vector2(240, 30)
-		tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		root.add_child(tip)
-
-		choice_rects.append(Rect2(Vector2(x, 230), Vector2(280, 300)))
-		choice_ids.append({})
-		card_nodes.append({"name": name_lb, "desc": desc_lb})
-
-	_make_click_through(root)
-
-func _open_choices() -> void:
-	var pool: Array = TALENTS.duplicate()
-	pool.shuffle()
-	is_choosing = true
-	is_paused = true
-	choice_layer.visible = true
-	for i in range(3):
-		var t: Dictionary = pool[i]
-		choice_ids[i] = t
-		card_nodes[i]["name"].text = t["name"]
-		card_nodes[i]["desc"].text = t["desc"]
-
-func _choose(index: int) -> void:
-	if not is_choosing:
+func open_tree() -> void:
+	if player == null:
 		return
-	var t: Dictionary = choice_ids[index]
-	player.apply_talent(t["id"])
-	is_choosing = false
-	choice_layer.visible = false
-	if player.pending_choices > 0:
-		_open_choices()
-	else:
-		is_paused = false
+	tree.player = player
+	panel_layer.visible = false
+	tree_layer.visible = true
+	hud.visible = false
+	is_paused = true
+	tree.queue_redraw()
 
-# ---------------------------------------------------------------- player
+func close_tree() -> void:
+	tree_layer.visible = false
+	hud.visible = true
+	is_paused = false
+
+func open_panel() -> void:
+	if player == null:
+		return
+	panel.player = player
+	tree_layer.visible = false
+	panel_layer.visible = true
+	hud.visible = false
+	is_paused = true
+	panel.refresh()
+
+func close_panel() -> void:
+	panel_layer.visible = false
+	hud.visible = true
+	is_paused = false
 
 func _spawn_player() -> void:
 	player = PLAYER_SCRIPT.new()
@@ -274,7 +290,7 @@ func _process(delta: float) -> void:
 		run_time += delta
 		spawn_timer -= delta
 		if spawn_timer <= 0.0:
-			spawn_timer = max(0.12, spawn_interval - run_time * 0.009)
+			spawn_timer = max(0.10, (spawn_interval - run_time * 0.009) / spawn_mult)
 			_try_spawn()
 
 		if run_time >= next_boss_time and boss == null:
@@ -283,9 +299,9 @@ func _process(delta: float) -> void:
 
 	_update_hud()
 
-	if player != null and not is_choosing and player.pending_choices > 0:
-		player.pending_choices -= 1
-		_open_choices()
+	if player != null and not is_paused and player.passive_points > points_seen:
+		points_seen = player.passive_points
+		open_tree()
 
 func _try_spawn() -> void:
 	var living := get_tree().get_nodes_in_group("enemies")
@@ -317,11 +333,69 @@ func _spawn_boss() -> void:
 
 func on_boss_died(pos: Vector2, tier: int) -> void:
 	boss = null
-	for i in range(3):
-		_make_equip_drop(pos + Vector2(randf_range(-60, 60), randf_range(-50, 50)), 2 if i == 0 else -1)
+	_make_equip_drop(pos + Vector2(0, 10), 2)
+	for i in range(2):
+		_make_equip_drop(pos + Vector2(randf_range(-70, 70), randf_range(-60, 60)), -1)
 	for i in range(10):
 		_make_coin_drop(pos + Vector2(randf_range(-120, 120), randf_range(-90, 90)), 2 + tier)
-	spawn_popup("首领已击杀", pos + Vector2(0, -80), UI.C_GOLD, 32)
+	_make_currency_drop(pos + Vector2(-40, -30), true)
+	_make_currency_drop(pos + Vector2(40, -30), false)
+	_make_gem_drop(pos + Vector2(0, -50))
+	maps_ready += 1
+	spawn_popup("首领已击杀   地图 +1", pos + Vector2(0, -80), UI.C_GOLD, 30)
+
+# ---------------------------------------------------------------- maps
+
+func _apply_map_scaling() -> void:
+	var step := float(map_tier - 1)
+	enemy_hp_mult = 1.0 + 0.22 * step
+	enemy_dmg_mult = 1.0 + 0.13 * step
+	enemy_speed_mult = 1.0 + 0.04 * step
+	loot_mult = 1.0 + 0.10 * step
+	rarity_mult = 1.0 + 0.12 * step
+	spawn_mult = 1.0 + 0.06 * step
+
+	for mod in map_lines:
+		var kind := str(mod["kind"])
+		var value: float = float(mod["value"]) / 100.0
+		if kind == "hp":
+			enemy_hp_mult *= 1.0 + value
+		elif kind == "dmg":
+			enemy_dmg_mult *= 1.0 + value
+		elif kind == "count":
+			spawn_mult *= 1.0 + value
+		elif kind == "loot":
+			loot_mult *= 1.0 + value
+		elif kind == "rarity":
+			rarity_mult *= 1.0 + value
+		elif kind == "speed":
+			enemy_speed_mult *= 1.0 + value
+
+func open_next_map() -> void:
+	if maps_ready <= 0:
+		spawn_popup("没有地图了，击杀首领掉落", player.position + Vector2(0, -60), Color(1.0, 0.6, 0.4), 24)
+		return
+	maps_ready -= 1
+	map_tier += 1
+	map_lines = []
+	var pool: Array = MAP_MODS.duplicate()
+	pool.shuffle()
+	var count := 2
+	for i in range(count):
+		var mod: Dictionary = pool[i]
+		var value: float = randf_range(float(mod["min"]), float(mod["max"]))
+		map_lines.append({"name": str(mod["name"]), "kind": str(mod["kind"]), "value": value})
+
+	_apply_map_scaling()
+
+	for e in get_tree().get_nodes_in_group("enemies"):
+		if is_instance_valid(e):
+			e.queue_free()
+	boss = null
+	next_boss_time = run_time + 6.0
+
+	spawn_popup("进入地图 T%d" % map_tier, player.position + Vector2(0, -70), Color(0.85, 0.6, 1.0), 34)
+	_update_hud()
 
 # ---------------------------------------------------------------- drops
 
@@ -333,55 +407,84 @@ func _make_coin_drop(pos: Vector2, value: int) -> void:
 	d.position = pos
 	add_child(d)
 
-func _drop_loot(pos: Vector2, boss_loot: bool = false) -> void:
-	if boss_loot or randf() < 0.10:
+func _drop_loot(pos: Vector2, elite: bool = false) -> void:
+	var equip_chance: float = 0.08 if not elite else 0.45
+	equip_chance *= loot_mult
+	if randf() < equip_chance:
 		_make_equip_drop(pos, -1)
-	if randf() < 0.75:
+
+	var cur_chance: float = 0.14 if not elite else 0.70
+	if randf() < cur_chance:
+		_make_currency_drop(pos + Vector2(randf_range(-20, 20), randf_range(-20, 20)), false)
+
+	var gem_chance: float = 0.02 if not elite else 0.16
+	if randf() < gem_chance:
+		_make_gem_drop(pos + Vector2(randf_range(-24, 24), randf_range(-24, 24)))
+
+	if randf() < 0.75 * loot_mult:
 		_make_coin_drop(pos + Vector2(randf_range(-26, 26), randf_range(-26, 26)), 1)
 
 func _make_equip_drop(pos: Vector2, forced_rarity: int) -> void:
 	var rarity := forced_rarity
 	if rarity < 0:
 		var r := randf()
-		if r < 0.08:
+		var magic_cut := 0.38 * rarity_mult
+		var rare_cut := 0.08 * rarity_mult
+		if r < rare_cut:
 			rarity = 2
-		elif r < 0.38:
+		elif r < rare_cut + magic_cut:
 			rarity = 1
 		else:
 			rarity = 0
+	var slot := str(ITEMS.SLOTS[randi() % ITEMS.SLOTS.size()])
+	var ilvl := 8 + map_tier * 6 + int(run_time / 30.0)
+	var item: Dictionary = ITEMS.make_item(slot, rarity, ilvl)
+
 	var d := DROP_SCRIPT.new()
 	d.game = self
 	d.kind = "equip"
+	d.item = item
+	d.item_name = ITEMS.item_name(item)
 	d.rarity = rarity
+	d.tint = ITEMS.RARITY_COLORS[rarity]
 	d.position = pos
-	var built := _roll_equip(rarity)
-	d.item_name = built["name"]
-	d.affixes = built["affixes"]
-	d.tint = built["color"]
 	add_child(d)
 
-func _roll_equip(rarity: int) -> Dictionary:
-	var affix_count := 1 + rarity
-	var pool: Array = ["锋锐", "急速", "疾风", "坚韧", "贪婪", "暴虐"]
-	if rarity >= 1:
-		pool.append("迅雷")
-	if rarity >= 2:
-		pool.append("散射")
-	pool.shuffle()
-
-	var affixes: Array = []
-	for i in range(affix_count):
-		affixes.append(pool[i % pool.size()])
-
-	var base_names := ["短剑", "护符", "指环", "腰带", "战靴", "面具"]
-	var base_name: String = base_names[randi() % base_names.size()]
-	var colors := [Color(0.86, 0.88, 0.92), Color(0.40, 0.66, 1.0), Color(1.0, 0.78, 0.28)]
-	var item_name := ""
-	if rarity == 0:
-		item_name = "%s之%s" % [affixes[0], base_name]
+func _make_currency_drop(pos: Vector2, good: bool) -> void:
+	var cid := ""
+	if good:
+		var good_pool := ["chaos", "chaos", "exalt", "divine", "regal", "alchemy"]
+		cid = str(good_pool[randi() % good_pool.size()])
 	else:
-		item_name = "%s·%s之%s" % [affixes[0], affixes[1], base_name]
-	return {"name": item_name, "affixes": affixes, "color": colors[rarity]}
+		var pool := ["transmute", "transmute", "augment", "augment", "alteration", "alteration", "alchemy", "regal", "quality", "chance", "annul", "scour"]
+		cid = str(pool[randi() % pool.size()])
+
+	var d := DROP_SCRIPT.new()
+	d.game = self
+	d.kind = "currency"
+	d.currency_id = cid
+	d.tint = ITEMS.CURRENCY[cid]["color"]
+	d.position = pos
+	add_child(d)
+
+func _make_gem_drop(pos: Vector2) -> void:
+	var gem_type := "support"
+	var gem_id := GEMS.random_support()
+	if randf() < 0.35:
+		gem_type = "active"
+		gem_id = GEMS.random_active()
+
+	var d := DROP_SCRIPT.new()
+	d.game = self
+	d.kind = "gem"
+	d.gem_type = gem_type
+	d.gem_id = gem_id
+	if gem_type == "active":
+		d.tint = GEMS.element_color(str(GEMS.ACTIVE[gem_id]["element"]))
+	else:
+		d.tint = Color(0.55, 0.95, 0.85)
+	d.position = pos
+	add_child(d)
 
 func add_coin(amount: int) -> void:
 	coins += amount
@@ -392,10 +495,36 @@ func _update_hud() -> void:
 	if stat_label == null or player == null:
 		return
 	stat_label.text = "击杀 %d   分数 %d   金币 %d   等级 %d" % [kills, score, coins, player.level]
-	var hp_ratio := clampf(player.hp / player.max_hp, 0.0, 1.0)
+
+	var total: float = player.total_hp()
+	var hp_ratio := clampf(player.hp / maxf(1.0, total), 0.0, 1.0)
 	hp_fill.size.x = 424.0 * hp_ratio
-	var xp_ratio := clampf(float(player.xp) / float(player.xp_to_next), 0.0, 1.0)
+	var xp_ratio := clampf(float(player.xp) / float(maxi(1, player.xp_to_next)), 0.0, 1.0)
 	xp_fill.size.x = 424.0 * xp_ratio
+
+	var mods := ""
+	for mod in map_lines:
+		if mods != "":
+			mods += " · "
+		mods += "%s +%d%%" % [str(mod["name"]), int(round(float(mod["value"])))]
+	map_label.text = "地图 T%d   怪物生命 +%d%%   掉落 +%d%%" % [map_tier, int(round((enemy_hp_mult - 1.0) * 100.0)), int(round((loot_mult - 1.0) * 100.0))] + ("　|　" + mods if mods != "" else "")
+
+	var support_text := "无"
+	if not player.supports.is_empty():
+		var names: Array = []
+		for s in player.supports:
+			names.append(GEMS.support_name(str(s)))
+		support_text = " · ".join(names)
+	var need: int = 24 + int(player.gem_level) * 12
+	skill_label.text = "技能 %s Lv%d (%d/%d)  ｜  辅助 %s  ｜  装备 %d/4  ｜  天赋点 %d" % [
+		GEMS.active_name(player.active_skill), player.gem_level, player.gem_xp, need,
+		support_text, player.equipment.size(), player.passive_points]
+
+	if talent_btn != null:
+		talent_btn.text = "天赋 %d" % player.passive_points
+		talent_btn.add_theme_color_override("font_color", UI.C_GOLD if player.passive_points > 0 else UI.C_DIM)
+	if map_btn != null:
+		map_btn.text = "开启地图 %d" % maps_ready
 
 	if boss != null and is_instance_valid(boss) and not boss.is_dead:
 		boss_name.visible = true
@@ -434,8 +563,10 @@ func _on_player_died() -> void:
 		return
 	is_over = true
 	is_paused = true
+	tree_layer.visible = false
+	panel_layer.visible = false
 	over_label.visible = true
-	over_hint.text = "击杀 %d    分数 %d    金币 %d    等级 %d\n点击屏幕重新开始" % [kills, score, coins, player.level]
+	over_hint.text = "击杀 %d    分数 %d    金币 %d    等级 %d\n地图 T%d    点击屏幕重新开始" % [kills, score, coins, player.level, map_tier]
 	over_hint.visible = true
 	tip_label.visible = false
 
@@ -456,8 +587,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_tree().reload_current_scene()
 		return
 
-	if is_choosing:
-		for i in range(choice_rects.size()):
-			if choice_rects[i].has_point(pos):
-				_choose(i)
-				return
+	if is_paused:
+		return
+
+	if BTN_TALENT.has_point(pos):
+		open_tree()
+		return
+	if BTN_PANEL.has_point(pos):
+		open_panel()
+		return
+	if BTN_MAP.has_point(pos):
+		open_next_map()
+		return
