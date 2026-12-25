@@ -4,6 +4,7 @@ extends Control
 ## with equip / unequip, sell for gold and break down into currency.
 
 const UI := preload("res://scripts/Ui.gd")
+const SKIN := preload("res://scripts/Skin.gd")
 const ITEMS := preload("res://scripts/Items.gd")
 
 const CLOSE_RECT := Rect2(1108, 22, 140, 46)
@@ -41,7 +42,7 @@ var hint_text := "点物品选中，再用右侧按钮操作"
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	position = Vector2.ZERO
 	size = Vector2(1280, 720)
 	queue_redraw()
 
@@ -80,11 +81,17 @@ func _clear_sel() -> void:
 	sel_index = -1
 
 func _gui_input(event: InputEvent) -> void:
+
+	# 手机上一次手指点击会同时产生“触摸事件”和一颗系统合成的鼠标事件，两者都送到这里。
+	# 辅助石 / 战术石是“切换”语义，处理两次就会装上又立刻卸下，所以要严格只吃一份：
+	# 统一只认鼠标事件（桌面鼠标 + 系统为触摸合成的鼠标），丢弃原生触摸事件。
+	if event is InputEventScreenTouch:
+		return
 	var pressed := false
 	var pos := Vector2.ZERO
 	if event is InputEventScreenTouch:
 		pressed = event.pressed
-		pos = event.position
+		pos = make_input_local(event).position
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		pressed = event.pressed
 		pos = make_input_local(event).position
@@ -159,6 +166,10 @@ func _act_primary() -> void:
 		return
 	if sel_mode == "stash":
 		var idx := sel_index
+		if idx >= 0 and idx < player.stash.size() and not ITEMS.is_identified(player.stash[idx]):
+			hint_text = "未鉴定的装备不能穿，先用鉴定卷轴"
+			queue_redraw()
+			return
 		player.equip_from_stash(idx)
 		hint_text = "已装备"
 		_clear_sel()
@@ -203,12 +214,14 @@ func _act_break() -> void:
 	queue_redraw()
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.03, 0.07, 0.995))
-	draw_string(UI.FONT, Vector2(36, 54), "背 包", HORIZONTAL_ALIGNMENT_LEFT, -1, 32, UI.C_GOLD)
+	SKIN.backdrop(self, Rect2(Vector2.ZERO, Vector2(1280, 720)))
+	SKIN.glow(self, Vector2(1150, 30), 300.0, Color(0.16, 0.44, 0.90))
+	SKIN.glow(self, Vector2(60, 700), 320.0, Color(0.44, 0.20, 0.62))
+	SKIN.slab(self, Rect2(36, 24, 5, 34), 2.5, UI.C_GOLD)
+	SKIN.title(self, Vector2(52, 54), "背 包", 32, UI.C_GOLD)
 	draw_string(UI.FONT, Vector2(36, 82), "左：装备栏　中：背包 24 格/页（共 72 格）　下：选中后装备 / 出售 / 分解", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, UI.C_DIM)
 
-	draw_rect(CLOSE_RECT, Color(0.10, 0.16, 0.28, 0.95))
-	draw_rect(CLOSE_RECT, Color(0.35, 0.65, 1.0, 0.6), false, 2.0)
+	SKIN.slab(self, CLOSE_RECT, 9.0, Color(0.11, 0.18, 0.30, 0.95), Color(0.42, 0.72, 1.0, 0.70), 1.6)
 	draw_string(UI.FONT, Vector2(CLOSE_RECT.position.x, CLOSE_RECT.position.y + 31), "关闭", HORIZONTAL_ALIGNMENT_CENTER, CLOSE_RECT.size.x, 20, UI.C_TEXT)
 
 	if player == null:
@@ -223,8 +236,7 @@ func _draw() -> void:
 		var item = player.equipment.get(slot, null)
 		var slot_label := str(ITEMS.SLOT_NAMES[slot])
 		if item == null:
-			draw_rect(rect, Color(0.06, 0.08, 0.12, 0.9))
-			draw_rect(rect, Color(0.22, 0.28, 0.38), false, 2.0)
+			SKIN.slab(self, rect, 10.0, Color(0.07, 0.10, 0.15, 0.90), Color(0.26, 0.34, 0.46, 0.85), 1.4)
 			draw_string(UI.FONT, Vector2(rect.position.x, rect.position.y + 56), slot_label + " · 空", HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 20, Color(0.38, 0.44, 0.54))
 		else:
 			_draw_item(rect, item, slot_label, sel_mode == "equip" and sel_slot == slot)
@@ -235,28 +247,24 @@ func _draw() -> void:
 		if idx < used:
 			_draw_item(rect2, player.stash[idx], "", sel_mode == "stash" and sel_index == idx)
 		else:
-			draw_rect(rect2, Color(0.04, 0.06, 0.10, 0.85))
-			draw_rect(rect2, Color(0.14, 0.18, 0.26), false, 1.0)
+			SKIN.slab(self, rect2, 8.0, Color(0.05, 0.075, 0.115, 0.85), Color(0.16, 0.21, 0.30, 0.9), 1.0)
 
 	# page box
-	draw_rect(PAGE_BOX, Color(0.07, 0.11, 0.18, 0.95))
-	draw_rect(PAGE_BOX, Color(0.30, 0.52, 0.85, 0.7), false, 2.0)
+	SKIN.slab(self, PAGE_BOX, 9.0, Color(0.08, 0.13, 0.21, 0.95), Color(0.36, 0.60, 0.92, 0.75), 1.4)
 	draw_string(UI.FONT, Vector2(PAGE_BOX.position.x, PAGE_BOX.position.y + 30), "%d / %d 页" % [page + 1, _pages()], HORIZONTAL_ALIGNMENT_CENTER, PAGE_BOX.size.x, 18, UI.C_TEXT)
 
-	draw_rect(PREV_RECT, Color(0.07, 0.11, 0.18, 0.95))
-	draw_rect(PREV_RECT, Color(0.30, 0.52, 0.85, 0.55), false, 2.0)
+	SKIN.slab(self, PREV_RECT, 9.0, Color(0.08, 0.13, 0.21, 0.95), Color(0.36, 0.60, 0.92, 0.60), 1.4)
 	draw_string(UI.FONT, Vector2(PREV_RECT.position.x, PREV_RECT.position.y + 30), "◀", HORIZONTAL_ALIGNMENT_CENTER, PREV_RECT.size.x, 20, UI.C_TEXT)
 
-	draw_rect(NEXT_RECT, Color(0.07, 0.11, 0.18, 0.95))
-	draw_rect(NEXT_RECT, Color(0.30, 0.52, 0.85, 0.55), false, 2.0)
+	SKIN.slab(self, NEXT_RECT, 9.0, Color(0.08, 0.13, 0.21, 0.95), Color(0.36, 0.60, 0.92, 0.60), 1.4)
 	draw_string(UI.FONT, Vector2(NEXT_RECT.position.x, NEXT_RECT.position.y + 30), "▶", HORIZONTAL_ALIGNMENT_CENTER, NEXT_RECT.size.x, 20, UI.C_TEXT)
 
 	draw_string(UI.FONT, Vector2(1138, 254), "占用", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, UI.C_DIM)
 	draw_string(UI.FONT, Vector2(1138, 284), "%d / %d" % [used, cap], HORIZONTAL_ALIGNMENT_LEFT, 104, 22, UI.C_GOLD if used >= cap else UI.C_TEXT)
 
 	# detail panel
-	draw_rect(DETAIL, Color(0.035, 0.055, 0.095, 1.0))
-	draw_rect(DETAIL, Color(0.24, 0.40, 0.62, 0.8), false, 2.0)
+	SKIN.shadow(self, DETAIL, 12.0, 0.8)
+	SKIN.panel(self, DETAIL, 12.0, Color(0.26, 0.44, 0.68, 0.75), 1.6)
 
 	var item_sel := selected_item()
 	if item_sel.is_empty():
@@ -276,35 +284,50 @@ func _draw() -> void:
 	_button(ACT_BREAK, "分解", Color(0.62, 0.95, 0.72))
 
 func _button(rect: Rect2, text: String, col: Color) -> void:
-	draw_rect(rect, Color(0.08, 0.13, 0.21, 0.98))
-	draw_rect(rect, Color(col.r, col.g, col.b, 0.75), false, 2.0)
+	SKIN.slab(self, rect, 10.0, Color(0.09, 0.14, 0.22, 0.96), Color(col.r, col.g, col.b, 0.80), 1.8)
+	SKIN.slab(self, Rect2(rect.position.x + 8, rect.position.y + 3, rect.size.x - 16, 2), 1.0, Color(1, 1, 1, 0.10))
 	draw_string(UI.FONT, Vector2(rect.position.x, rect.position.y + 31), text, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 21, col)
 
 func _draw_detail(item: Dictionary) -> void:
 	var rarity: int = int(item["rarity"])
-	var col: Color = ITEMS.RARITY_COLORS[clampi(rarity, 0, 2)]
+	var col: Color = ITEMS.RARITY_COLORS[clampi(rarity, 0, 3)]
 	draw_string(UI.FONT, Vector2(DETAIL.position.x + 20, DETAIL.position.y + 40), ITEMS.item_name(item), HORIZONTAL_ALIGNMENT_LEFT, 700, 22, col)
 	draw_string(UI.FONT, Vector2(DETAIL.position.x + 20, DETAIL.position.y + 68), "%s　物品等级 %d　品质 %d%%" % [
 		str(ITEMS.SLOT_NAMES.get(str(item["slot"]), "")), int(item["ilvl"]), int(item["quality"])],
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 15, UI.C_DIM)
 
-	var list: Array = item["affixes"]
-	if list.is_empty():
+	var list: Array = ITEMS.all_affixes(item)
+	if not ITEMS.is_identified(item):
+		draw_string(UI.FONT, Vector2(DETAIL.position.x + 20, DETAIL.position.y + 104), "未鉴定 · 属性与词缀不可见，用鉴定卷轴开启", HORIZONTAL_ALIGNMENT_LEFT, 700, 17, Color(0.95, 0.85, 0.55))
+	elif list.is_empty():
 		draw_string(UI.FONT, Vector2(DETAIL.position.x + 20, DETAIL.position.y + 100), "无词缀（可以用通货做装）", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.55, 0.60, 0.68))
 	else:
 		for i in range(list.size()):
 			var a: Dictionary = list[i]
 			var cx := DETAIL.position.x + 20.0 + float(int(i / 3)) * 400.0
 			var cy := DETAIL.position.y + 96.0 + float(i % 3) * 22.0
-			draw_string(UI.FONT, Vector2(cx, cy), ITEMS.affix_text(a), HORIZONTAL_ALIGNMENT_LEFT, 380, 16, Color(0.82, 0.86, 0.92))
+			draw_string(UI.FONT, Vector2(cx, cy), ITEMS.affix_text_tagged(a), HORIZONTAL_ALIGNMENT_LEFT, 380, 16, Color(0.82, 0.86, 0.92))
 
-	draw_string(UI.FONT, Vector2(DETAIL.position.x + 470, DETAIL.position.y + 40), "出售 %d 金币" % ITEMS.sell_value(item), HORIZONTAL_ALIGNMENT_LEFT, 340, 16, Color(0.85, 0.72, 0.35))
+	draw_string(UI.FONT, Vector2(DETAIL.position.x + 470, DETAIL.position.y + 40), "出售 %d 金币" % ITEMS.sell_value(item), HORIZONTAL_ALIGNMENT_LEFT, 200, 16, Color(0.85, 0.72, 0.35))
+	if ITEMS.is_unique(item):
+		draw_string(UI.FONT, Vector2(DETAIL.position.x + 470, DETAIL.position.y + 66), "暗金 · 神圣石改数值 / 品质石加品质", HORIZONTAL_ALIGNMENT_LEFT, 480, 15, Color(1.0, 0.66, 0.32))
+		var desc := ITEMS.unique_desc(item)
+		if desc != "":
+			draw_string(UI.FONT, Vector2(DETAIL.position.x + 470, DETAIL.position.y + 92), "「%s」" % desc, HORIZONTAL_ALIGNMENT_LEFT, 500, 15, Color(1.0, 0.72, 0.40, 0.9))
+	else:
+		if not ITEMS.is_identified(item):
+			draw_string(UI.FONT, Vector2(DETAIL.position.x + 470, DETAIL.position.y + 66), "词缀隐藏 · 鉴定后可见", HORIZONTAL_ALIGNMENT_LEFT, 340, 15, Color(0.95, 0.85, 0.55))
+		else:
+			draw_string(UI.FONT, Vector2(DETAIL.position.x + 470, DETAIL.position.y + 66), "前缀 %d／%d　后缀 %d／%d" % [
+				ITEMS.prefix_count(item), ITEMS.max_prefix(item), ITEMS.suffix_count(item), ITEMS.max_suffix(item)],
+				HORIZONTAL_ALIGNMENT_LEFT, 340, 15, Color(0.60, 0.78, 0.98))
 
 func _draw_item(rect: Rect2, item: Dictionary, slot_hint: String, selected: bool) -> void:
 	var rarity: int = int(item["rarity"])
-	var col: Color = ITEMS.RARITY_COLORS[clampi(rarity, 0, 2)]
-	draw_rect(rect, Color(0.05, 0.07, 0.11, 0.95))
-	draw_rect(rect, Color(1.0, 0.90, 0.45) if selected else col, false, 3.0 if selected else 2.0)
+	var col: Color = ITEMS.RARITY_COLORS[clampi(rarity, 0, 3)]
+	var edge_col: Color = Color(1.0, 0.90, 0.45) if selected else col
+	SKIN.slab(self, rect, 10.0, Color(0.06, 0.09, 0.14, 0.95), Color(edge_col.r, edge_col.g, edge_col.b, 1.0 if selected else 0.80), 2.6 if selected else 1.6)
+	SKIN.slab(self, Rect2(rect.position.x + 8, rect.position.y + 3, rect.size.x - 16, 2), 1.0, Color(1, 1, 1, 0.09))
 	var title: String = ITEMS.short_name(item, 9 if slot_hint != "" else 10)
 	if slot_hint != "":
 		title = "%s  %s" % [slot_hint, title]
@@ -313,7 +336,10 @@ func _draw_item(rect: Rect2, item: Dictionary, slot_hint: String, selected: bool
 	if q > 0:
 		draw_string(UI.FONT, Vector2(rect.position.x + rect.size.x - 40, rect.position.y + 22), "%d%%" % q, HORIZONTAL_ALIGNMENT_RIGHT, 34, 13, UI.C_GREEN)
 
-	var list: Array = item["affixes"]
+	var list: Array = ITEMS.all_affixes(item)
+	if not ITEMS.is_identified(item):
+		draw_string(UI.FONT, Vector2(rect.position.x + 8, rect.position.y + 48), "未鉴定", HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 16, 13, Color(0.95, 0.85, 0.55))
+		return
 	if list.is_empty():
 		draw_string(UI.FONT, Vector2(rect.position.x + 8, rect.position.y + 48), "无词缀", HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 16, 13, Color(0.45, 0.50, 0.58))
 		return

@@ -13,17 +13,38 @@ static func default_data() -> Dictionary:
 		"kills": 0,
 		"runs": 0,
 		"best_tier": 1,
-		"start_tier": 1,
-		"maps_ready": 2,
+		"map_best": 1,
+		"selected_map": "ford",
 		"talent_points": 0,
+		"class_id": "",
+		"map_states": {},
+		"cards": {},
+		"sextants": [],
 		"passives": {},
 		"equipment": {},
 		"stash": [],
-		"currency": {},
+		"currency": {"wisdom": 20},
 		"active_skill": "bolt",
+		"owned_actives": ["bolt"],
+		"owned_supports": [],
+		"auras": [],
+		"owned_auras": [],
+		"equipped_curses": [],
+		"owned_curses": [],
+		"equipped_summons": [],
+		"owned_summons": [],
 		"supports": [],
 		"support_levels": {},
 		"gem_level": 1,
+		"gem_quality": 0,
+		"pantheon_main": "",
+		"pantheon_sub": "",
+		"atlas": {},
+		"atlas_points": 0,
+		"ascend": [],
+		"ascend_points": 0,
+		"trial_best": 0,
+		"run_mode": "normal",
 	}
 
 static func char_xp_needed(level: int) -> int:
@@ -51,6 +72,14 @@ static func load_data() -> Dictionary:
 	for key in data.keys():
 		if dict.has(key):
 			data[key] = dict[key]
+	# v10 新系统：老存档没经历过鉴定卷轴，补一批起步用量
+	var cur = data.get("currency", {})
+	if typeof(cur) != TYPE_DICTIONARY:
+		cur = {}
+	if not cur.has("wisdom"):
+		cur["wisdom"] = 20
+		data["currency"] = cur
+		write_data(data)
 	return data
 
 static func write_data(data: Dictionary) -> void:
@@ -72,7 +101,6 @@ static func level_up_loop(xp: int, level: int, points: int) -> Dictionary:
 	while total >= need:
 		total -= need
 		lv += 1
-		if lv % 3 == 1:
-			got += 1
+		got += 1
 		need = char_xp_needed(lv)
 	return {"xp": total, "level": lv, "points": got, "xp_next": need}

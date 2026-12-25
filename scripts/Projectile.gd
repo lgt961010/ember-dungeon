@@ -21,6 +21,7 @@ var tint := Color(0.55, 0.85, 1.0)
 var radius_scale := 1.0
 var turn_rate := 0.35
 var split_left := 0
+var pierce_left := 0
 var split_scale := 0.55
 var phase := 0.0
 var trail: Array = []
@@ -136,6 +137,13 @@ func _hit(victim) -> void:
 			child.ignored = ignored.duplicate()
 			if game != null:
 				get_parent().add_child(child)
+
+	# 穿透：不销毁，继续往前飞，但不再打同一个目标
+	if pierce_left > 0:
+		pierce_left -= 1
+		if game != null:
+			game.spawn_bolt(global_position, hit_pos)
+		return
 
 	if chain_left > 0:
 		var next_target = _find_chain_target(hit_pos)

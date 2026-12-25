@@ -3,6 +3,7 @@ extends Control
 ## CraftPanel: equipment slots, stash and currency crafting UI.
 
 const UI := preload("res://scripts/Ui.gd")
+const SKIN := preload("res://scripts/Skin.gd")
 const ITEMS := preload("res://scripts/Items.gd")
 
 const CLOSE_RECT := Rect2(1104, 34, 144, 50)
@@ -28,7 +29,7 @@ var hint_text := ""
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	position = Vector2.ZERO
 	size = Vector2(1280, 720)
 	queue_redraw()
 
@@ -52,6 +53,12 @@ func _slot_rect(slot: String) -> Rect2:
 	return EQUIP_RECTS[i]
 
 func _gui_input(event: InputEvent) -> void:
+
+	# 手机上一次手指点击会同时产生“触摸事件”和一颗系统合成的鼠标事件，两者都送到这里。
+	# 辅助石 / 战术石是“切换”语义，处理两次就会装上又立刻卸下，所以要严格只吃一份：
+	# 统一只认鼠标事件（桌面鼠标 + 系统为触摸合成的鼠标），丢弃原生触摸事件。
+	if event is InputEventScreenTouch:
+		return
 	var pressed := false
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		pressed = event.pressed
@@ -126,12 +133,14 @@ func _apply_currency_to(item: Dictionary) -> void:
 	player.recalc_equipment()
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.03, 0.07, 0.995))
+	SKIN.backdrop(self, Rect2(Vector2.ZERO, Vector2(1280, 720)))
+	SKIN.grid(self, Rect2(Vector2.ZERO, Vector2(1280, 720)), 64.0, Color(0.09, 0.14, 0.24, 0.20))
+	SKIN.glow(self, Vector2(1180, 20), 320.0, Color(0.16, 0.44, 0.90))
+	SKIN.glow(self, Vector2(50, 710), 320.0, Color(0.44, 0.20, 0.62))
 	draw_string(UI.FONT, Vector2(40, 56), "装 备 与 通 货", HORIZONTAL_ALIGNMENT_LEFT, -1, 32, UI.C_GOLD)
 	draw_string(UI.FONT, Vector2(40, 84), "左：已装备    中：背包    右：通货（先点通货再点装备）", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, UI.C_DIM)
 
-	draw_rect(CLOSE_RECT, Color(0.10, 0.16, 0.28, 0.95))
-	draw_rect(CLOSE_RECT, Color(0.35, 0.65, 1.0, 0.6), false, 2.0)
+	SKIN.slab(self, CLOSE_RECT, 9.0, Color(0.10, 0.16, 0.28, 0.95), Color(0.35, 0.65, 1.0, 0.6), 2.0)
 	draw_string(UI.FONT, Vector2(CLOSE_RECT.position.x, CLOSE_RECT.position.y + 33), "关闭继续", HORIZONTAL_ALIGNMENT_CENTER, CLOSE_RECT.size.x, 21, UI.C_TEXT)
 
 	if player == null:
@@ -143,8 +152,7 @@ func _draw() -> void:
 		var item = player.equipment.get(slot, null)
 		var slot_label := str(ITEMS.SLOT_NAMES[slot])
 		if item == null:
-			draw_rect(rect, Color(0.06, 0.08, 0.12, 0.9))
-			draw_rect(rect, Color(0.22, 0.28, 0.38), false, 2.0)
+			SKIN.slab(self, rect, 9.0, Color(0.06, 0.08, 0.12, 0.9), Color(0.22, 0.28, 0.38), 2.0)
 			draw_string(UI.FONT, Vector2(rect.position.x, rect.position.y + 64), slot_label + " · 空", HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 20, Color(0.38, 0.44, 0.54))
 		else:
 			_draw_item(rect, item, slot)
@@ -154,8 +162,7 @@ func _draw() -> void:
 		if i < player.stash.size():
 			_draw_item(rect, player.stash[i], "")
 		else:
-			draw_rect(rect, Color(0.04, 0.06, 0.10, 0.85))
-			draw_rect(rect, Color(0.16, 0.20, 0.28), false, 1.0)
+			SKIN.slab(self, rect, 9.0, Color(0.04, 0.06, 0.10, 0.85), Color(0.16, 0.20, 0.28), 1.0)
 
 	for i in range(ITEMS.CURRENCY_ORDER.size()):
 		var cid := str(ITEMS.CURRENCY_ORDER[i])
@@ -181,9 +188,8 @@ func _draw() -> void:
 
 func _draw_item(rect: Rect2, item: Dictionary, slot_hint: String) -> void:
 	var rarity: int = int(item["rarity"])
-	var col: Color = ITEMS.RARITY_COLORS[clampi(rarity, 0, 2)]
-	draw_rect(rect, Color(0.05, 0.07, 0.11, 0.95))
-	draw_rect(rect, col, false, 2.0)
+	var col: Color = ITEMS.RARITY_COLORS[clampi(rarity, 0, 3)]
+	SKIN.slab(self, rect, 9.0, Color(0.05, 0.07, 0.11, 0.95), col, 2.0)
 	var title: String = ITEMS.item_name(item)
 	if slot_hint != "" and ITEMS.SLOT_NAMES.has(slot_hint):
 		title = "%s  %s" % [str(ITEMS.SLOT_NAMES[slot_hint]), title]

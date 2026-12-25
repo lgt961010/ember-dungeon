@@ -10,6 +10,9 @@ run/main_scene="res://Home.tscn"
 config/features=PackedStringArray("4.3", "Mobile")
 config/icon="res://icon.svg"
 
+[input_devices]
+
+
 [display]
 
 window/size/viewport_width=1280
@@ -17,6 +20,7 @@ window/size/viewport_height=720
 window/size/window_width_override=960
 window/size/window_height_override=540
 window/stretch/mode="canvas_items"
+window/stretch/aspect="keep"
 window/handheld/orientation=0
 
 [rendering]

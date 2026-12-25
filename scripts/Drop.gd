@@ -59,8 +59,12 @@ func _collect(p) -> void:
 		var amount: int = maxi(1, int(round(float(value) * p.eff_gold())))
 		game.add_coin(amount)
 	elif kind == "currency":
-		p.add_currency(currency_id, 1)
-		game.spawn_popup(str(ITEMS.CURRENCY[currency_id]["name"]), global_position, tint, 24)
+		if currency_id == "prism" and p.has_method("add_gem_quality"):
+			# 棱镜拾取即用：技能石品质 +5%
+			p.add_gem_quality()
+		else:
+			p.add_currency(currency_id, 1)
+			game.spawn_popup(str(ITEMS.CURRENCY[currency_id]["name"]), global_position, tint, 24)
 	elif kind == "gem":
 		p.add_gem(gem_type, gem_id)
 	else:
