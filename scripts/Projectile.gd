@@ -3,11 +3,13 @@ extends Node2D
 ## Projectile: homing lightning bolt that chains to nearby enemies on hit.
 
 var damage := 26.0
-var speed := 980.0
-var life := 1.5
+var speed := 1020.0
+var life := 1.4
 var chain_left := 2
-var chain_radius := 320.0
+var chain_radius := 330.0
 var hit_radius := 24.0
+var crit_chance := 0.05
+var crit_mult := 2.0
 var dir := Vector2.RIGHT
 var target = null
 var game = null
@@ -24,6 +26,9 @@ func _draw() -> void:
 	draw_circle(Vector2.ZERO, 4.0, Color(1.0, 1.0, 1.0, 0.95))
 
 func _process(delta: float) -> void:
+	if game != null and (game.is_over or game.is_paused):
+		return
+
 	life -= delta
 	if life <= 0.0:
 		queue_free()
@@ -67,7 +72,10 @@ func _hit(victim) -> void:
 	var hit_pos: Vector2 = victim.global_position
 	if game != null:
 		game.spawn_bolt(global_position, hit_pos)
-	victim.take_damage(damage)
+
+	var crit := randf() < crit_chance
+	var dealt := damage * crit_mult if crit else damage
+	victim.take_damage(dealt, crit)
 	ignored.append(victim)
 
 	if chain_left > 0:
@@ -76,6 +84,8 @@ func _hit(victim) -> void:
 			var child = get_script().new()
 			child.damage = damage * 0.78
 			child.chain_left = chain_left - 1
+			child.crit_chance = crit_chance
+			child.crit_mult = crit_mult
 			child.dir = (next_target.global_position - hit_pos).normalized()
 			child.target = next_target
 			child.game = game

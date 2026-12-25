@@ -1,29 +1,34 @@
 extends Node2D
 
-## Player: joystick / WASD movement, auto attack, chain lightning, XP levels.
+## Player: joystick / WASD movement, auto attack, chain lightning, talents, gear.
 
 signal died
 
 const PROJECTILE_SCRIPT := preload("res://scripts/Projectile.gd")
 const JOYSTICK_SCRIPT := preload("res://scripts/Joystick.gd")
 
-@export var move_speed := 310.0
+@export var move_speed := 320.0
 @export var max_hp := 100.0
-@export var attack_interval := 0.42
+@export var attack_interval := 0.40
 @export var base_damage := 26.0
 @export var shots := 1
 @export var chain_count := 2
-@export var pickup_range := 0.0
 
 var hp := 100.0
 var level := 1
 var xp := 0
 var xp_to_next := 10
 var damage := 26.0
-var fire_interval := 0.42
+var fire_interval := 0.40
+
+var crit_chance := 0.05
+var crit_mult := 2.0
+var pickup_range := 230.0
+var gold_mult := 1.0
+var pending_choices := 0
 
 var game = null
-var arena_half := Vector2(1200.0, 1200.0)
+var arena_half := Vector2(1500.0, 850.0)
 
 var attack_timer := 0.0
 var hurt_flash := 0.0
@@ -43,11 +48,11 @@ func _ready() -> void:
 
 	var cam := Camera2D.new()
 	cam.position_smoothing_enabled = true
-	cam.position_smoothing_speed = 8.0
+	cam.position_smoothing_speed = 9.0
 	add_child(cam)
 
 	stick_layer = CanvasLayer.new()
-	stick_layer.layer = 2
+	stick_layer.layer = 3
 	add_child(stick_layer)
 	stick = JOYSTICK_SCRIPT.new()
 	stick_layer.add_child(stick)
@@ -55,14 +60,14 @@ func _ready() -> void:
 	queue_redraw()
 
 func _draw() -> void:
-	draw_circle(Vector2(0, 12), 26.0, Color(0.0, 0.0, 0.0, 0.3))
+	draw_circle(Vector2(0, 14), 27.0, Color(0.0, 0.0, 0.0, 0.3))
 	var outer := Color(0.32, 0.7, 1.0, 0.95)
 	if hurt_flash > 0.0:
 		outer = Color(1.0, 0.45, 0.45, 0.95)
-	draw_circle(Vector2.ZERO, 25.0, outer)
-	draw_circle(Vector2.ZERO, 17.0, Color(0.06, 0.1, 0.16, 0.95))
+	draw_circle(Vector2.ZERO, 26.0, outer)
+	draw_circle(Vector2.ZERO, 18.0, Color(0.06, 0.1, 0.16, 0.95))
 	draw_circle(Vector2.ZERO, 11.0, Color(0.6, 0.9, 1.0, 0.95))
-	var aim := facing.normalized() * 26.0
+	var aim := facing.normalized() * 27.0
 	draw_line(Vector2.ZERO, aim, Color(1.0, 0.95, 0.6, 0.95), 5.0)
 
 func _process(delta: float) -> void:
@@ -70,7 +75,7 @@ func _process(delta: float) -> void:
 		hurt_flash = maxf(0.0, hurt_flash - delta)
 		queue_redraw()
 
-	if game != null and game.is_over:
+	if game != null and (game.is_over or game.is_paused):
 		return
 
 	attack_timer -= delta
@@ -79,7 +84,7 @@ func _process(delta: float) -> void:
 		_fire()
 
 func _physics_process(delta: float) -> void:
-	if game != null and game.is_over:
+	if game != null and (game.is_over or game.is_paused):
 		return
 
 	var dir := Vector2.ZERO
@@ -127,6 +132,8 @@ func _fire() -> void:
 		var proj := PROJECTILE_SCRIPT.new()
 		proj.damage = damage
 		proj.chain_left = chain_count
+		proj.crit_chance = crit_chance
+		proj.crit_mult = crit_mult
 		proj.dir = Vector2.RIGHT.rotated(base_angle + spread)
 		proj.target = nearest
 		proj.game = game
@@ -148,13 +155,13 @@ func _nearest_enemy(list: Array, from_pos: Vector2) -> Node2D:
 	return best
 
 func take_damage(amount: float) -> void:
-	if game != null and game.is_over:
+	if game != null and (game.is_over or game.is_paused):
 		return
 	hp -= amount
 	hurt_flash = 0.12
 	queue_redraw()
 	if game != null:
-		game.spawn_popup("-%d" % int(amount), global_position, Color(1.0, 0.45, 0.45))
+		game.spawn_popup("-%d" % int(amount), global_position, Color(1.0, 0.45, 0.45), 26)
 	if hp <= 0.0:
 		hp = 0.0
 		joystick_active = false
@@ -167,22 +174,57 @@ func add_xp(amount: int) -> void:
 	xp += amount
 	while xp >= xp_to_next:
 		xp -= xp_to_next
-		_level_up()
+		xp_to_next = int(round(xp_to_next * 1.32)) + 2
+		level += 1
+		pending_choices += 1
+		if game != null:
+			game.spawn_popup("等级 %d" % level, global_position + Vector2(0, -34), Color(0.6, 1.0, 0.72), 28)
 
-func _level_up() -> void:
-	level += 1
-	xp_to_next = int(round(xp_to_next * 1.35)) + 2
-	damage += 4.5
-	chain_count = mini(chain_count + (1 if level % 3 == 0 else 0), 6)
-	if level % 2 == 0:
-		shots = mini(shots + 1, 3)
-	fire_interval = maxf(0.16, fire_interval * 0.96)
-	hp = minf(max_hp, hp + 12.0)
-	if game != null:
-		game.spawn_popup("LV %d" % level, global_position, Color(0.6, 1.0, 0.7))
+func apply_talent(id: String) -> void:
+	match id:
+		"dmg":
+			damage *= 1.25
+		"cast":
+			fire_interval = maxf(0.10, fire_interval * 0.85)
+		"shot":
+			shots = mini(shots + 1, 5)
+		"chain":
+			chain_count = mini(chain_count + 1, 8)
+		"move":
+			move_speed = minf(move_speed * 1.12, 560.0)
+		"hp":
+			max_hp += 30.0
+			hp = minf(max_hp, hp + 30.0)
+		"greed":
+			pickup_range = minf(pickup_range + 60.0, 700.0)
+			gold_mult *= 1.25
+	queue_redraw()
+
+func apply_equip(affixes: Array) -> void:
+	for affix in affixes:
+		match affix:
+			"锋锐":
+				damage *= 1.0 + randf_range(0.08, 0.14)
+			"急速":
+				fire_interval = maxf(0.10, fire_interval * (1.0 - randf_range(0.05, 0.09)))
+			"疾风":
+				move_speed = minf(move_speed * (1.0 + randf_range(0.04, 0.08)), 620.0)
+			"坚韧":
+				var bonus := randf_range(12.0, 22.0)
+				max_hp += bonus
+				hp = minf(max_hp, hp + bonus)
+			"贪婪":
+				pickup_range = minf(pickup_range + randf_range(25.0, 45.0), 760.0)
+			"暴虐":
+				crit_chance = minf(crit_chance + randf_range(0.04, 0.08), 0.65)
+			"迅雷":
+				chain_count = mini(chain_count + 1, 8)
+			"散射":
+				shots = mini(shots + 1, 5)
+	queue_redraw()
 
 func _unhandled_input(event: InputEvent) -> void:
-	if game != null and game.is_over:
+	if game != null and (game.is_over or game.is_paused):
 		return
 
 	var pressed := false
@@ -206,7 +248,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		moved = true
 
 	if pressed:
-		if pos.x < 380.0:
+		if pos.x < 620.0:
 			joystick_active = true
 			joystick_origin = pos
 			joystick_dir = Vector2.ZERO
@@ -217,7 +259,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if moved and joystick_active:
 		var offset := pos - joystick_origin
-		var limit := 78.0
+		var limit := 82.0
 		if offset.length() > limit:
 			offset = offset.normalized() * limit
 		stick.knob = offset
