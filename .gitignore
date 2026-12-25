@@ -4,6 +4,9 @@
 export.cfg
 export_credentials.cfg
 
+# Generated assets (see tools/make_font.py)
+assets/font_sc.ttf
+
 # Build output
 build/
 *.apk
