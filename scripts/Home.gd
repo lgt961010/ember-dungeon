@@ -7,15 +7,16 @@ const SAVE := preload("res://scripts/Save.gd")
 const ITEMS := preload("res://scripts/Items.gd")
 const GEMS := preload("res://scripts/Gems.gd")
 const PROFILE_SCRIPT := preload("res://scripts/Profile.gd")
-const PANEL_SCRIPT := preload("res://scripts/CraftPanel.gd")
+const BAG_SCRIPT := preload("res://scripts/BagPanel.gd")
+const CUR_SCRIPT := preload("res://scripts/CurrencyPanel.gd")
 const TREE_SCRIPT := preload("res://scripts/TalentTree.gd")
 
 const BTN_X := 776.0
 const BTN_W := 448.0
 const BTN_H := 62.0
-const BTN_Y0 := 160.0
-const BTN_GAP := 74.0
-const BTN_COUNT := 6
+const BTN_Y0 := 150.0
+const BTN_GAP := 66.0
+const BTN_COUNT := 7
 
 const CARD := Rect2(60, 160, 660, 420)
 const TITLE := Rect2(60, 60, 900, 72)
@@ -29,7 +30,9 @@ var hint_timer := 0.0
 var hover_btn := -1
 
 var panel_layer: CanvasLayer = null
-var panel = null
+var bag = null
+var cur_layer: CanvasLayer = null
+var cur = null
 var tree_layer: CanvasLayer = null
 var tree = null
 
@@ -62,12 +65,17 @@ func _build_profile() -> void:
 	if typeof(ps) == TYPE_DICTIONARY:
 		profile.passives = ps
 	profile.passive_points = int(data.get("talent_points", 0))
-	profile.active_skill = str(data.get("active_skill", "bolt"))
-	if not GEMS.ACTIVE.has(profile.active_skill):
-		profile.active_skill = "bolt"
+	profile.host = self
+	profile.active_skill = GEMS.START_SKILL
 	var sup = data.get("supports", [])
 	if typeof(sup) == TYPE_ARRAY:
 		profile.supports = sup
+	var slv = data.get("support_levels", {})
+	if typeof(slv) == TYPE_DICTIONARY:
+		profile.support_levels = slv
+	for sid in profile.supports:
+		if int(profile.support_levels.get(str(sid), 0)) <= 0:
+			profile.support_levels[str(sid)] = 1
 	profile.gem_level = int(data.get("gem_level", 1))
 	profile.recalc_equipment()
 
@@ -89,9 +97,17 @@ func _build_layers() -> void:
 	panel_layer.layer = 6
 	panel_layer.visible = false
 	add_child(panel_layer)
-	panel = PANEL_SCRIPT.new()
-	panel.game = self
-	panel_layer.add_child(panel)
+	bag = BAG_SCRIPT.new()
+	bag.game = self
+	panel_layer.add_child(bag)
+
+	cur_layer = CanvasLayer.new()
+	cur_layer.layer = 6
+	cur_layer.visible = false
+	add_child(cur_layer)
+	cur = CUR_SCRIPT.new()
+	cur.game = self
+	cur_layer.add_child(cur)
 
 # ---------------------------------------------------------------- persistence
 
@@ -102,8 +118,9 @@ func collect_data() -> Dictionary:
 	d["currency"] = profile.currency
 	d["passives"] = profile.passives
 	d["talent_points"] = profile.passive_points
-	d["active_skill"] = profile.active_skill
+	d["active_skill"] = GEMS.START_SKILL
 	d["supports"] = profile.supports
+	d["support_levels"] = profile.support_levels
 	d["gem_level"] = profile.gem_level
 	return d
 
@@ -118,22 +135,40 @@ func spawn_popup(text: String, _pos: Vector2, _tint: Color, _size: int = 24) -> 
 	hint_timer = 1.6
 	queue_redraw()
 
-func open_panel() -> void:
-	panel.player = profile
+func open_bag() -> void:
+	bag.player = profile
 	mode = ""
 	tree_layer.visible = false
+	cur_layer.visible = false
 	panel_layer.visible = true
-	panel.refresh()
+	bag.refresh()
+
+func open_currency() -> void:
+	cur.player = profile
+	mode = ""
+	tree_layer.visible = false
+	panel_layer.visible = false
+	cur_layer.visible = true
+	cur.refresh()
 
 func close_panel() -> void:
 	panel_layer.visible = false
+	cur_layer.visible = false
 	save_now()
+	queue_redraw()
+
+func open_panel() -> void:
+	open_bag()
+
+func add_coin(amount: int) -> void:
+	data["gold"] = int(data.get("gold", 0)) + maxi(0, amount)
 	queue_redraw()
 
 func open_tree() -> void:
 	tree.player = profile
 	mode = ""
 	panel_layer.visible = false
+	cur_layer.visible = false
 	tree_layer.visible = true
 	tree.queue_redraw()
 
@@ -191,10 +226,12 @@ func _press(index: int) -> void:
 		2:
 			open_tree()
 		3:
-			open_panel()
+			open_bag()
 		4:
-			mode = "map"
+			open_currency()
 		5:
+			mode = "map"
+		6:
 			mode = "wipe"
 	queue_redraw()
 
@@ -322,14 +359,22 @@ func _draw_char_card() -> void:
 		draw_string(UI.FONT, Vector2(rx, ry), str(row[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 17, UI.C_DIM)
 		draw_string(UI.FONT, Vector2(rx, ry + 34), str(row[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, 30, UI.C_TEXT)
 
-	draw_string(UI.FONT, Vector2(CARD.position.x + 28, CARD.position.y + 400), "技能 %s · 辅助 %d · 天赋点 %d · 已装备 %d" % [
-		GEMS.active_name(str(data.get("active_skill", "bolt"))),
-		profile.supports.size(), int(data.get("talent_points", 0)), profile.equipment.size(),
-	], HORIZONTAL_ALIGNMENT_LEFT, -1, 18, UI.C_DIM)
+	var sup_text := "无"
+	if not profile.supports.is_empty():
+		var bits: Array = []
+		for s in profile.supports:
+			bits.append("%s%d" % [GEMS.support_name(str(s)), int(profile.support_lv(str(s)))])
+		sup_text = "·".join(bits)
+	draw_string(UI.FONT, Vector2(CARD.position.x + 28, CARD.position.y + 380), "主技能 %s　辅助 %s" % [
+		GEMS.active_name(str(data.get("active_skill", "bolt"))), sup_text,
+	], HORIZONTAL_ALIGNMENT_LEFT, 600, 17, Color(0.6, 0.85, 1.0))
+	draw_string(UI.FONT, Vector2(CARD.position.x + 28, CARD.position.y + 404), "天赋点 %d · 已装备 %d · 背包 %d/%d" % [
+		int(data.get("talent_points", 0)), profile.equipment.size(), profile.stash.size(), ITEMS.STASH_CAP,
+	], HORIZONTAL_ALIGNMENT_LEFT, -1, 17, UI.C_DIM)
 
 func _draw_buttons() -> void:
-	var labels := ["开始冒险", "人物属性", "天赋树", "装备与通货", "起始地图", "清空存档"]
-	var colors := [UI.C_GOLD, UI.C_BLUE, Color(0.75, 0.55, 1.0), Color(0.55, 0.9, 1.0), Color(1.0, 0.68, 0.35), Color(0.95, 0.45, 0.48)]
+	var labels := ["开始冒险", "人物属性", "天赋树", "背包", "通货与做装", "起始地图", "清空存档"]
+	var colors := [UI.C_GOLD, UI.C_BLUE, Color(0.75, 0.55, 1.0), Color(0.55, 0.9, 1.0), Color(1.0, 0.86, 0.4), Color(1.0, 0.68, 0.35), Color(0.95, 0.45, 0.48)]
 	for i in range(BTN_COUNT):
 		var rect := _btn_rect(i)
 		var col: Color = colors[i]
@@ -342,8 +387,10 @@ func _draw_buttons() -> void:
 			2:
 				right = "%d 点" % int(data.get("talent_points", 0))
 			3:
-				right = "%d 件" % profile.stash.size()
+				right = "%d/%d" % [profile.stash.size(), ITEMS.STASH_CAP]
 			4:
+				right = "%d 种" % profile.currency.size()
+			5:
 				right = "T%d" % int(data.get("start_tier", 1))
 		if right != "":
 			draw_string(UI.FONT, Vector2(rect.position.x + rect.size.x - 130, rect.position.y + 41), right, HORIZONTAL_ALIGNMENT_RIGHT, 110, 20, Color(col.r, col.g, col.b, 0.85))
